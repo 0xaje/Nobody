@@ -32,3 +32,28 @@ The bug check starts an import, so it runs only in throwaway forks, never in the
 
 virtax keeps a machine's command line and variables in its control plane, outside the memory and the disks, and a point
 carries them. A value or password there survives any cleaning of the guest, so the record has to be checked too.
+
+## 5. The list of values is read in one fork and handed over sealed
+
+Values are read in a throwaway fork, dead and uncommitted rows included. The cleaner prints a key for that run only, and
+the list goes to it in a sealed box, so that virtax's agent in the guest never holds it in plain text.
+
+## 6. Nothing inside a copy may be killed by a signal
+
+Postgres is process 1 in the example's container. It adopts orphans, and takes one that a signal killed for a crash of
+its own: it restarts, and the bug is gone. Helpers end by themselves, with time limits of their own.
+
+## 7. The lab's clock is the processor's counter
+
+On `kvm-clock` a forked machine's clock was seen to stand still. With `tsc` as the VM's clock, forks' clocks ran.
+
+## 8. Freed memory is cleared from inside the kernel
+
+Filling memory from a process failed: in a fork the first use of a page is copied by the host, at about 1.3 MB/s here, so
+time ran out. The plan: the outside checker maps which pages hold anything, and a small kernel module takes the free
+pages and clears only those. The checker still judges the result. Not yet proven.
+
+## 9. What must stay the same process
+
+The app's programs, the database server with its helpers, and every connection that holds a transaction open. Idle
+connections come and go as the app likes, so they are not compared.

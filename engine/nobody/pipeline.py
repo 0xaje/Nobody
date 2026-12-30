@@ -216,7 +216,10 @@ class Job:
         how = client.machine.create(image, command=["sleep"], args=["infinity"], devices=[device], name=f"{self.id}-inspector", wait=True)
         inspector = self.cluster.arrived(how, "start")
         self.machines.append(inspector)
-        return self.checker.disks(self.cluster, inspector, point, values, self.disks)
+        answers = self.checker.disks(self.cluster, inspector, point, values, self.disks)
+        # It has read the values, and the trial that follows needs its room.
+        self.drop(Guest(client, inspector))
+        return answers
 
     def tidy(self, keep: bool = False) -> list[str]:
         """Removes what the job made. Returns what it could not remove, rather than hiding it."""
