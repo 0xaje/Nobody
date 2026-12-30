@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from dataclasses import dataclass
 
 import virtax
@@ -62,10 +63,31 @@ class Checker:
             before = _blocks(guest)
             cluster.client.machine.plug(inspector, virtax.BlockDevice(name="looked-at", disk=copy))
             new = _wait_for_new(guest, before)
-            done = guest.run(["/run/nobody-check", "disk", f"/dev/{new}"], values, seconds=600)
-            answers.append(self._answer(done.code, done.out, f"disk {disk.name}"))
+            answers.append(self._answer(*_detached(guest, f"/dev/{new}", values), f"disk {disk.name}"))
             cluster.client.machine.unplug(inspector, "looked-at")
         return answers
+
+
+START = """rm -f /run/code /run/answer; cat >/run/values || exit 1
+nohup nice -n 19 sh -c '/run/nobody-check disk "$0" </run/values >/run/answer; echo $? >/run/code.new; mv /run/code.new /run/code' "$1" \
+    >/dev/null 2>&1 </dev/null &"""
+
+
+def _detached(guest: Guest, device: str, values: bytes, seconds: int = 900) -> tuple[int, bytes]:
+    """Reading a disk takes minutes and all of the inspector's processor, and a connection was seen to break meanwhile. So
+    the check runs by itself, and only asking for its answer is tried again."""
+    guest.must("starting the disk check", ["sh", "-c", START, "sh", device], values)
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        time.sleep(2)
+        try:
+            done = guest.run(["sh", "-c", "cat /run/code && cat /run/answer"], seconds=30)
+        except virtax.Unavailable:
+            continue
+        if done.code == 0:
+            code, _, answer = done.out.partition(b"\n")
+            return int(code), answer
+    raise Inconclusive("the disk check did not end in time")
 
 
 def _blocks(guest: Guest) -> set[str]:

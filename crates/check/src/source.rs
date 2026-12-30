@@ -49,6 +49,12 @@ impl Source for Image {
     fn read(&self, from: u64, into: &mut [u8]) -> io::Result<()> {
         let there = self.size.saturating_sub(from).min(into.len() as u64) as usize;
         self.file.read_exact_at(&mut into[..there], from)?;
+        // Read once and not needed again. Kept in the file cache, a disk would fill the inspector's memory.
+        // SAFETY: an open file and plain numbers. It is advice: how it ends changes nothing that was read.
+        unsafe {
+            let fd = std::os::fd::AsRawFd::as_raw_fd(&self.file);
+            libc::posix_fadvise(fd, from as _, there as _, libc::POSIX_FADV_DONTNEED);
+        }
         into[there..].fill(0);
         Ok(())
     }

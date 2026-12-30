@@ -231,7 +231,7 @@ class Job:
         image = client.image.oci(self.inspector_image)
         self.disks.append(str(image.disk if isinstance(image.disk, str) else image.disk.id))
         device = virtax.NetDevice(name="eth0", network=network, egress=False)
-        how = client.machine.create(image, command=["sleep"], args=["infinity"], devices=[device], name=f"{self.id}-inspector", wait=True)
+        how = client.machine.create(image, command=["sleep"], args=["infinity"], cpus=2, memory=1 << 30, devices=[device], name=f"{self.id}-inspector", wait=True)
         inspector = self.cluster.arrived(how, "start")
         self.machines.append(inspector)
         answers = self.checker.disks(self.cluster, inspector, point, values, self.disks)

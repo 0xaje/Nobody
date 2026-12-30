@@ -4,18 +4,13 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. **Clear the last values in memory.** The wiper works and is connected: 9,060 matches fell to 53 in a whole job. Left,
-   all found and explained on a fork:
-   - about 40 in freed small kernel blocks (slab), left by network messages. Plan: in the module, on each processor,
-     allocate, zero and free some hundreds of blocks of every `kmalloc` size and kind, before the pages are cleared;
-   - 9 of the real database password in memory of virtax's own agent, which runs outside the container's process
-     namespace, so that the cleaner cannot see it. `set_env` changes the record, but the agent's old copy stays. Plan:
-     give the module the few credential pairs, to replace in every marked page.
-2. **Clear the last values on disk.** Two old blocks of a deleted `.pgpass`. ext4 had set them aside for new small files,
-   so neither the trim nor its map of free space shows them. Plan, before trimming in `scrub()`: with the app stopped,
-   open and unlink a file, `fallocate` more than is free (it fails with `ENOSPC` and makes ext4 give such blocks back),
-   close it and sync.
-3. **Get one job to pass whole**, the bug check on the cleaned copy included.
+1. **Finish the checks on a cleaned copy.** In the last whole job (job-7e1c55a250) the outside check of memory was clean:
+   524,288 of 524,288 pages read, 0 matches, 0 unresolved splits. The app was healthy, with the same processes. Then the
+   disk check lost its connection. It now runs detached in the inspector (`_detached` in `engine/nobody/check.py`), on two
+   processors, and lets go of the file cache as it reads. None of these three changes has been seen to finish yet.
+2. On a fork, both old values on disk were gone after the scrub. No whole disk check has confirmed it.
+3. **Run one whole job** (`lab/job.sh --leave`) and see it end verified, the bug check on the cleaned copy included. That
+   bug check has never run.
 4. **Prove refusal:** plant a listed value after cleaning, and see the job refused.
 5. **The machine's own record:** the database password in the machine's variables travels with a point.
 6. **Separation** from the source: delete the source and its points, `merge`, `export`. Then signed evidence, and on
@@ -36,7 +31,7 @@ The kernel module is built on its own: `crates/clean/module/build.sh VIRTAX_SOUR
 copies it into the VM.
 
 The VM's one worker has room for two or three 2 GiB machines, so tidy up after a job run with `--leave`. A sleeping laptop
-breaks a run. Never touch the machine `shop-prod` except to capture it: it holds the triggered bug.
+breaks a run: keep it plugged in, with standby off. Never touch the machine `shop-prod` except to capture it: it holds the triggered bug.
 
 ## Boxd
 
