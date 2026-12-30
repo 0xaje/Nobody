@@ -108,6 +108,8 @@ fn forms(bytes: &[u8], folds: bool) -> Vec<(&'static str, Vec<u8>, bool)> {
             out.push(("json", json(text, true).into_bytes(), true));
         }
     }
+    // The cleaner's kernel module is given the values like this. No copy of its list may be left behind either.
+    out.push(("inverted", bytes.iter().map(|b| !b).collect(), false));
     // Hexadecimal digits are the same value in either letter case.
     out.push(("hex", bytes.iter().flat_map(|b| format!("{b:02x}").into_bytes()).collect(), true));
     out.push(("url", url(bytes, false).into_bytes(), folds));

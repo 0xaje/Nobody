@@ -10,12 +10,19 @@
  * The kernel also keeps, for each thread, the buffer it last sent from over the network, with what was sent still in it.
  * Those of stopped threads are cleared too, but for the parts that a message not yet read still uses.
  *
+ * `swaps=PATH` names a file of values to replace in every marked page that is in use. The cleaner has replaced what it can
+ * see, but messages the kernel still holds, and virtax's own agent, which runs outside the container and keeps the
+ * machine's variables, are out of its sight. Longer values come first in the file, as one can begin with another. Each entry is a length, the real
+ * value and one as long to put in its place. All bytes but the lengths are inverted, so that neither the file nor this
+ * module's copy of it is a place where the value stands.
+ *
  * Loading it does the work and always "fails" with -ECANCELED, so that it never stays in the copy. How it went is in the
  * kernel's log. The outside check that follows judges the result, not this module.
  */
 #include <linux/fdtable.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/hash.h>
 #include <linux/highmem.h>
 #include <linux/kernel_read_file.h>
 #include <linux/ktime.h>
@@ -25,6 +32,8 @@
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
 #include <linux/skbuff.h>
+#include <linux/string.h>
+#include <linux/unaligned.h>
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <net/sock.h>
@@ -34,6 +43,13 @@ static char *hint;
 module_param(hint, charp, 0400);
 MODULE_PARM_DESC(hint, "a file with one bit for each page frame, set where the page holds anything");
 
+static char *swaps;
+module_param(swaps, charp, 0400);
+MODULE_PARM_DESC(swaps, "a file of values to replace, inverted");
+
+static u8 *pairs;
+static size_t pairs_size;
+static unsigned long replaced, blocks;
 static unsigned long *bits;
 static unsigned long frames, kept_back, buffers, buffers_left;
 
@@ -85,6 +101,123 @@ static long own_pages(void *unused)
 		__free_pages(page, order);
 	}
 	return 0;
+}
+
+/*
+ * Small blocks the kernel has freed keep what was in them, inside pages that are still in use. Blocks of each size and
+ * kind are taken until they come from pages that held nothing before, then cleared and given back.
+ */
+static void small_blocks(size_t size, gfp_t kind)
+{
+	void **last = NULL, **block;
+	int fresh = 0, count = 0;
+
+	while (fresh < 64 && count < 1 << 15) {
+		block = kmalloc(size, kind | __GFP_NOWARN | __GFP_NORETRY | __GFP_NOMEMALLOC);
+		if (!block)
+			break;
+		fresh = marked(page_to_pfn(virt_to_page(block))) ? 0 : fresh + 1;
+		*block = last;
+		last = block;
+		count++;
+	}
+	while (last) {
+		block = last;
+		last = *block;
+		memset(block, 0, size);
+		kfree(block);
+	}
+	blocks += count;
+}
+
+/* Short messages have a store of their own. */
+static void message_heads(void)
+{
+	struct sk_buff *skb, *last = NULL;
+	int fresh = 0, count = 0;
+
+	while (fresh < 64 && count < 1 << 14) {
+		skb = alloc_skb(128, __GFP_NOWARN | __GFP_NORETRY | __GFP_NOMEMALLOC);
+		if (!skb)
+			break;
+		fresh = marked(page_to_pfn(virt_to_page(skb->head))) ? 0 : fresh + 1;
+		skb->next = last;
+		last = skb;
+		count++;
+	}
+	while (last) {
+		skb = last;
+		last = skb->next;
+		skb->next = NULL;
+		memset(skb->head, 0, skb_end_offset(skb));
+		kfree_skb(skb);
+	}
+	blocks += count;
+}
+
+static long own_blocks(void *unused)
+{
+	static const size_t sizes[] = { 32, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192 };
+	static const gfp_t kinds[] = { 0, __GFP_ACCOUNT, __GFP_RECLAIMABLE };
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(sizes) * ARRAY_SIZE(kinds); i++) {
+		small_blocks(sizes[i / ARRAY_SIZE(kinds)], kinds[i % ARRAY_SIZE(kinds)]);
+		cond_resched();
+	}
+	message_heads();
+	return 0;
+}
+
+static bool is_inverted(const u8 *at, const u8 *inverted, size_t length)
+{
+	while (length--)
+		if ((u8)~*at++ != *inverted++)
+			return false;
+	return true;
+}
+
+/* One bit for each hash of a value's first four bytes: nearly every place is passed over here. */
+static DECLARE_BITMAP(starts, 1 << 16);
+
+static void learn_starts(void)
+{
+	size_t entry;
+
+	for (entry = 0; entry < pairs_size && pairs[entry]; entry += 1 + 2 * pairs[entry])
+		if (pairs[entry] >= 4 && entry + 5 <= pairs_size)
+			__set_bit(hash_32(~get_unaligned((u32 *)(pairs + entry + 1)), 16), starts);
+}
+
+static void replace_at(u8 *at, size_t room)
+{
+	size_t entry, i;
+
+	for (entry = 0; entry < pairs_size && pairs[entry]; entry += 1 + 2 * pairs[entry]) {
+		const size_t length = pairs[entry];
+		const u8 *real = pairs + entry + 1;
+
+		if (entry + 1 + 2 * length > pairs_size)
+			return;
+		if (length < 4 || length > room || !is_inverted(at, real, length))
+			continue;
+		for (i = 0; i < length; i++)
+			at[i] = ~real[length + i];
+		replaced++;
+		return;
+	}
+}
+
+/* A value can go on in the next page where both are one piece of the kernel's memory. */
+static void replace_in(struct page *page, bool with_next)
+{
+	u8 *at = page_address(page);
+	const size_t room = with_next ? 2 * PAGE_SIZE : PAGE_SIZE;
+	size_t place;
+
+	for (place = 0; place < PAGE_SIZE && place + 4 <= room; place++)
+		if (test_bit(hash_32(get_unaligned((u32 *)(at + place)), 16), starts))
+			replace_at(at + place, room - place);
 }
 
 /* Whether the page lies in a block of the allocator's free lists. Its zone's lock is held. */
@@ -244,6 +377,20 @@ static int __init nobody_wipe_init(void)
 	frames = got / sizeof(long) * BITS_PER_LONG;
 	began = ktime_get();
 
+	if (swaps) {
+		void *text = NULL;
+		ssize_t size = kernel_read_file_from_path(swaps, 0, &text, SZ_1M, NULL, READING_UNKNOWN);
+
+		if (size < 0) {
+			vfree(read);
+			return size;
+		}
+		pairs = text;
+		pairs_size = size;
+		learn_starts();
+	}
+	for_each_online_cpu(cpu)
+		work_on_cpu(cpu, own_blocks, NULL);
 	send_buffers();
 	for_each_online_cpu(cpu)
 		work_on_cpu(cpu, own_pages, NULL);
@@ -251,6 +398,7 @@ static int __init nobody_wipe_init(void)
 	for_each_set_bit(pfn, bits, frames) {
 		struct page *page;
 		struct zone *zone;
+		bool in_use;
 
 		if (!pfn_valid(pfn))
 			continue;
@@ -258,16 +406,23 @@ static int __init nobody_wipe_init(void)
 		zone = page_zone(page);
 		seen++;
 		spin_lock_irqsave(&zone->lock, flags);
-		if (is_free(pfn)) {
+		in_use = !is_free(pfn);
+		if (!in_use) {
 			clear_frame(page);
 			cleared++;
 		}
 		spin_unlock_irqrestore(&zone->lock, flags);
+		if (in_use && pairs)
+			replace_in(page, pfn + 1 < frames && pfn_valid(pfn + 1) && PageCompound(page) &&
+						 compound_head(page) == compound_head(page + 1));
 		cond_resched();
 	}
 	vfree(read);
-	pr_info("nobody_wipe: marked=%lu cleared=%lu kept_back=%lu buffers=%lu buffers_left=%lu ms=%lld\n", seen,
-		cleared, kept_back, buffers, buffers_left, ktime_ms_delta(ktime_get(), began));
+	if (pairs)
+		memzero_explicit(pairs, pairs_size);
+	vfree(pairs);
+	pr_info("nobody_wipe: marked=%lu cleared=%lu kept_back=%lu buffers=%lu buffers_left=%lu blocks=%lu replaced=%lu ms=%lld\n",
+		seen, cleared, kept_back, buffers, buffers_left, blocks, replaced, ktime_ms_delta(ktime_get(), began));
 	return -ECANCELED;
 }
 

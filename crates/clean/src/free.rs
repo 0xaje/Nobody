@@ -91,22 +91,25 @@ fn disk(device: u32) -> Result<File, String> {
     how.open(format!("/dev/{name}")).map_err(|e| format!("opening the disk: {e}"))
 }
 
-/// Clears what is left in free space, in bytes. Nothing else may be writing: the caller has stopped the app and written
+/// Clears what is left in free space. Answers how many bytes that was, in how many stretches it looked, and at how much.
+/// Nothing else may be writing: the caller has stopped the app and written
 /// everything out. That each block was still free afterwards is checked, as it would otherwise be a file's.
-pub fn clear() -> Result<u64, String> {
+pub fn clear() -> Result<(u64, usize, u64), String> {
     let root = File::open("/").map_err(|e| format!("opening /: {e}"))?;
     let free = |when: &str| stretches(&root).map_err(|e| format!("asking for the free space {when}: {e}"));
     let mut room = vec![0u8; END as usize * 2 + BLOCK];
     let skip = room.as_ptr().align_offset(BLOCK);
     let zeros = Box::new(Aligned([0; BLOCK]));
     let (mut cleared, mut open): (Vec<(u32, u64)>, Option<(u32, File)>) = (Vec::new(), None);
-    for (device, from, to) in free("before")? {
+    let (before, mut looked) = (free("before")?, 0);
+    for &(device, from, to) in &before {
         if open.as_ref().is_none_or(|(d, _)| *d != device) {
             open = Some((device, disk(device)?));
         }
         let Some((_, disk)) = &open else { continue };
         for (from, to) in ends(from, to) {
             let bytes = &mut room[skip..skip + (to - from) as usize];
+            looked += to - from;
             disk.read_exact_at(bytes, from).map_err(|e| format!("reading free space: {e}"))?;
             for (number, block) in bytes.chunks(BLOCK).enumerate() {
                 if block.iter().any(|&b| b != 0) {
@@ -122,7 +125,7 @@ pub fn clear() -> Result<u64, String> {
     if !cleared.iter().all(still) {
         return Err("a block was taken for a file while it was being cleared".into());
     }
-    Ok((cleared.len() * BLOCK) as u64)
+    Ok(((cleared.len() * BLOCK) as u64, before.len(), looked))
 }
 
 #[repr(align(4096))]

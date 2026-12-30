@@ -49,7 +49,7 @@ fn main() -> ExitCode {
         Some("scrub") => scrub(),
         Some("wipe") => wipe(&args[1..]),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {
@@ -429,29 +429,108 @@ fn scrub() -> Result<String, String> {
     unsafe { libc::sync() };
     let drop_caches = || fs::write("/proc/sys/vm/drop_caches", "3").map_err(|e| format!("dropping the file cache: {e}"));
     drop_caches()?;
+    give_back()?;
     let trimmed = trim();
     let disk = if trimmed.is_none() { fill_disk(until)? } else { 0 };
-    let small = free::clear()?;
+    let (small, stretches, looked) = free::clear()?;
     drop_caches()?;
 
     drop(held);
-    Ok(serde_json::json!({"disk_bytes": disk, "disk_trimmed_bytes": trimmed, "disk_cleared_bytes": small}).to_string())
+    Ok(serde_json::json!({"disk_bytes": disk, "disk_trimmed_bytes": trimmed, "disk_cleared_bytes": small,
+        "free_stretches": stretches, "free_bytes_looked_at": looked}).to_string())
+}
+
+/// What the module reads: for each pair its length and both texts, their bytes inverted.
+fn inverted(pairs: &[Pair]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    for pair in pairs {
+        let length = u8::try_from(pair.from.len()).map_err(|_| "a value is longer than 255 bytes")?;
+        if length == 0 || pair.from.len() != pair.to.len() {
+            return Err("a value and its replacement are not equally long".into());
+        }
+        out.push(length);
+        out.extend(pair.from.iter().chain(&pair.to).map(|b| !b));
+    }
+    out.push(0);
+    Ok(out)
+}
+
+/// Has the file system give back the blocks it has set aside for files to come, which neither a trim nor its map of free
+/// space shows: asked for more than there is, ext4 lets go of them all. The file has no name, so none can be left over.
+fn give_back() -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    let file = File::options()
+        .write(true)
+        .custom_flags(libc::O_TMPFILE)
+        .mode(0o600)
+        .open("/")
+        .map_err(|e| format!("a file without a name: {e}"))?;
+    let free = free_disk().ok_or("the free space is not known")?;
+    // ext4 also keeps some blocks for emergencies, and would refuse before it is short enough to give anything back.
+    let mut kept = Vec::new();
+    for about in fs::read_dir("/sys/fs/ext4").into_iter().flatten().flatten() {
+        let path = about.path().join("reserved_clusters");
+        if let Ok(was) = fs::read_to_string(&path) {
+            fs::write(&path, "0").map_err(|e| format!("{}: {e}", path.display()))?;
+            kept.push((path, was));
+        }
+    }
+    // SAFETY: an open file and plain numbers.
+    let done = unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, (free + (4 << 30)) as libc::off_t) };
+    let why = std::io::Error::last_os_error();
+    drop(file);
+    for (path, was) in kept {
+        fs::write(&path, was.trim()).map_err(|e| format!("setting back {}: {e}", path.display()))?;
+    }
+    // SAFETY: takes no argument.
+    unsafe { libc::sync() };
+    match done {
+        -1 if matches!(why.raw_os_error(), Some(libc::ENOSPC | libc::EOPNOTSUPP)) => Ok(()),
+        -1 => Err(format!("asking for more than the disk has: {why}")),
+        _ => Err("the disk had more free space than it said".into()),
+    }
 }
 
 /// Loads the kernel module that clears freed memory. It does its work while it loads, and then always refuses to stay.
 fn wipe(args: &[String]) -> Result<String, String> {
     use std::os::fd::AsRawFd;
-    let [module, hint] = args else { return Err("wipe needs the module and the map of pages".into()) };
+    let (module, hint, replaces) = match args {
+        [module, hint] => (module, hint, false),
+        [module, hint, word] if word == "replace" => (module, hint, true),
+        _ => return Err("wipe needs the module and the map of pages, and may be told to replace".into()),
+    };
     let file = File::open(module).map_err(|e| format!("opening the module: {e}"))?;
     let mut log = File::options().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/kmsg").map_err(|e| format!("the kernel's log: {e}"))?;
     log.seek(SeekFrom::End(0)).map_err(|e| format!("the kernel's log: {e}"))?;
-    let words = std::ffi::CString::new(format!("hint={hint}")).map_err(|e| e.to_string())?;
+    let swaps = Path::new("/run/nobody-swaps");
+    let mut words = format!("hint={hint}");
+    let mut size = 0;
+    if replaces {
+        let mut pairs = read_pairs()?;
+        pairs.sort_by_key(|p| std::cmp::Reverse(p.from.len()));
+        let mut text = inverted(&pairs)?;
+        for pair in &mut pairs {
+            zero(&mut pair.from);
+            zero(&mut pair.to);
+        }
+        size = text.len();
+        let written = fs::write(swaps, &text);
+        zero(&mut text);
+        written.map_err(|e| format!("the values for the module: {e}"))?;
+        words += &format!(" swaps={}", swaps.display());
+    }
+    let words = std::ffi::CString::new(words).map_err(|e| e.to_string())?;
     // The module clears a thread's send buffer only while the thread is stopped.
     let held = hold()?;
     // SAFETY: an open file, a text that ends in a zero byte, and no flags.
     let done = unsafe { libc::syscall(libc::SYS_finit_module, file.as_raw_fd(), words.as_ptr(), 0) };
     let why = std::io::Error::last_os_error();
     drop(held);
+    if replaces {
+        // Written over where it lies, as a removed file's memory keeps what was in it.
+        let over = File::options().write(true).open(swaps).and_then(|f| f.write_all_at(&vec![0u8; size], 0));
+        over.and(fs::remove_file(swaps)).map_err(|e| format!("removing the values: {e}"))?;
+    }
     if done == 0 || why.raw_os_error() != Some(libc::ECANCELED) {
         return Err(format!("the module did not do its work: {why}"));
     }
