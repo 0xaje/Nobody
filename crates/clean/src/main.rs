@@ -1,16 +1,20 @@
 //! nobody-clean: changes listed values inside a sealed copy. It never says whether the copy is safe.
 //!
-//!   nobody-clean swap  < PAIRS    holds every other process still, then replaces values in their memory and in files
+//!   nobody-clean swap  < SEALED   holds every other process still, then replaces values in their memory and in files
 //!   nobody-clean scrub            overwrites free memory and free disk space, within limits
+//!   nobody-clean reach WHERE...   tries to open a connection to each HOST:PORT, and says which it could
 //!
-//! PAIRS is one JSON object a line, {"from": BASE64, "to": BASE64}. It is read from standard input alone, so that it
-//! is never in a file or an argument. The answer is counts, never values.
+//! `swap` first prints a public key, made for this run alone, and then reads the pairs sealed to it (a libsodium sealed
+//! box) from standard input: whatever carries them here, such as virtax's agent in the machine, only ever holds what it
+//! cannot open. Opened, PAIRS is one JSON object a line, {"from": BASE64, "to": BASE64}. The answer is counts, never
+//! values.
 
 mod swap;
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{BufRead, Write};
+use std::io::{Read, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -18,6 +22,7 @@ use std::time::{Duration, Instant};
 use swap::{zero, Pair, Swaps};
 
 const CHUNK: usize = 4 << 20;
+const PAGE: u64 = 4096;
 
 #[derive(Default, Serialize)]
 struct Told {
@@ -26,9 +31,13 @@ struct Told {
     /// Places in memory the cleaner may not write, such as a read-only mapping: left for the outside check to judge.
     memory_left: usize,
     memory_unread: usize,
+    memory_bytes: u64,
+    memory_ms: u128,
     files_changed: usize,
     file_places_changed: usize,
     files_unread: usize,
+    /// Encoded forms that could not be replaced, whether or not they occur.
+    forms_left: usize,
     held_ms: u128,
 }
 
@@ -37,7 +46,8 @@ fn main() -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("swap") => swap_all(),
         Some("scrub") => scrub(),
-        _ => Err("usage: nobody-clean swap < PAIRS | nobody-clean scrub".into()),
+        Some("reach") => reach(&args[1..]),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {
@@ -52,6 +62,21 @@ fn main() -> ExitCode {
 }
 
 fn read_pairs() -> Result<Vec<Pair>, String> {
+    use base64::Engine;
+    // The secret key is overwritten when it is dropped, at the end of this function.
+    let secret = crypto_box::SecretKey::generate(&mut crypto_box::aead::OsRng);
+    let public = base64::engine::general_purpose::STANDARD.encode(secret.public_key().as_bytes());
+    println!("{public}");
+    std::io::stdout().flush().map_err(|e| format!("saying the key: {e}"))?;
+    let mut sealed = Vec::new();
+    std::io::stdin().lock().read_to_end(&mut sealed).map_err(|e| format!("reading the pairs: {e}"))?;
+    let mut opened = secret.unseal(&sealed).map_err(|_| "the pairs were not sealed to this run's key")?;
+    let pairs = parse(&mut opened);
+    zero(&mut opened);
+    pairs
+}
+
+fn parse(text: &mut [u8]) -> Result<Vec<Pair>, String> {
     #[derive(Deserialize)]
     struct Line {
         from: String,
@@ -60,15 +85,13 @@ fn read_pairs() -> Result<Vec<Pair>, String> {
     use base64::Engine;
     let decode = |text: &str| base64::engine::general_purpose::STANDARD.decode(text);
     let mut pairs = Vec::new();
-    for (number, line) in std::io::stdin().lock().lines().enumerate() {
-        let mut line = line.map_err(|e| format!("reading the pairs: {e}"))?;
+    for (number, line) in text.split(|&b| b == b'\n').filter(|l| !l.is_empty()).enumerate() {
         // What is wrong is said by its line alone: the parser's own words can quote it.
         let bad = || format!("line {} of the pairs is not valid", number + 1);
-        let mut said: Line = serde_json::from_str(&line).map_err(|_| bad())?;
+        let mut said: Line = serde_json::from_slice(line).map_err(|_| bad())?;
         let pair = Pair { from: decode(&said.from).map_err(|_| bad())?, to: decode(&said.to).map_err(|_| bad())? };
         // SAFETY: the strings are not used as text again.
         unsafe {
-            zero(line.as_bytes_mut());
             zero(said.from.as_bytes_mut());
             zero(said.to.as_bytes_mut());
         }
@@ -77,15 +100,85 @@ fn read_pairs() -> Result<Vec<Pair>, String> {
     if pairs.is_empty() { Err("no pairs were given".into()) } else { Ok(pairs) }
 }
 
-/// Every other process, held still until this is dropped, whichever way the cleaner ends.
-struct Held(Vec<i32>);
+/// Tries every place at the same time and gives each three seconds. It ends by itself: where the machine's first process
+/// is the customer's own program, a helper killed by a signal is handed to that program, and Postgres for one then
+/// believes that a server of its own crashed.
+fn reach(places: &[String]) -> Result<String, String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let (say, hear) = std::sync::mpsc::channel();
+    for (number, place) in places.iter().cloned().enumerate() {
+        let say = say.clone();
+        std::thread::spawn(move || {
+            let addresses = place.to_socket_addrs().map(|found| found.collect::<Vec<_>>()).unwrap_or_default();
+            let opened = addresses.iter().any(|to| TcpStream::connect_timeout(to, Duration::from_secs(3)).is_ok());
+            let _ = say.send((number, !addresses.is_empty(), opened));
+        });
+    }
+    drop(say);
+    let mut answers: Vec<_> = places.iter().map(|p| (p, false, false)).collect();
+    let until = Instant::now() + Duration::from_secs(8);
+    while let Ok((number, named, opened)) = hear.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        (answers[number].1, answers[number].2) = (named, opened);
+    }
+    let said: Vec<_> =
+        answers.iter().map(|(to, named, opened)| serde_json::json!({"to": to, "named": named, "opened": opened})).collect();
+    serde_json::to_string(&said).map_err(|e| e.to_string())
+}
+
+/// Every other process, held still until this is dropped, whichever way the cleaner ends: a guardian process hears of
+/// each one through a pipe, and lets them go once the pipe closes, which it also does when the cleaner is killed.
+struct Held {
+    pids: Vec<i32>,
+    guardian: i32,
+    pipe: Option<File>,
+}
+
+impl Held {
+    fn new() -> Result<Held, String> {
+        use std::os::fd::FromRawFd;
+        let mut ends = [0; 2];
+        // SAFETY: the kernel writes two descriptors there; each is then owned once.
+        let (mut hears, tells) = unsafe {
+            if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+                return Err("making the guardian's pipe".into());
+            }
+            (File::from_raw_fd(ends[0]), File::from_raw_fd(ends[1]))
+        };
+        // SAFETY: this process has one thread, so the child may go on as usual.
+        match unsafe { libc::fork() } {
+            -1 => Err("starting the guardian".into()),
+            0 => {
+                drop(tells);
+                // SAFETY: takes no pointer. Whatever ends the cleaner's own group leaves the guardian running.
+                unsafe { libc::setsid() };
+                let mut pids = Vec::new();
+                let _ = hears.read_to_end(&mut pids);
+                for pid in pids.chunks_exact(4) {
+                    // SAFETY: sends a signal.
+                    unsafe { libc::kill(i32::from_le_bytes([pid[0], pid[1], pid[2], pid[3]]), libc::SIGCONT) };
+                }
+                std::process::exit(0)
+            }
+            guardian => Ok(Held { pids: Vec::new(), guardian, pipe: Some(tells) }),
+        }
+    }
+
+    fn stop(&mut self, pid: i32) -> Result<(), String> {
+        // The guardian knows of it first, so that there is no instant in which nobody would let it go.
+        let pipe = self.pipe.as_mut().ok_or("the guardian is gone")?;
+        pipe.write_all(&pid.to_le_bytes()).map_err(|e| format!("telling the guardian: {e}"))?;
+        // SAFETY: sends a signal.
+        unsafe { libc::kill(pid, libc::SIGSTOP) };
+        self.pids.push(pid);
+        Ok(())
+    }
+}
 
 impl Drop for Held {
     fn drop(&mut self) {
-        for &pid in &self.0 {
-            // SAFETY: sends a signal; touches no memory of ours.
-            unsafe { libc::kill(pid, libc::SIGCONT) };
-        }
+        self.pipe = None;
+        // SAFETY: waits for this process's own child, which ends once the pipe is closed.
+        unsafe { libc::waitpid(self.guardian, std::ptr::null_mut(), 0) };
     }
 }
 
@@ -99,22 +192,21 @@ fn processes() -> Vec<i32> {
         .collect()
 }
 
-fn hold() -> Held {
-    let mut held = Held(Vec::new());
+fn hold() -> Result<Held, String> {
+    let mut held = Held::new()?;
     // Again until none is new: one may have started another before it stopped.
     loop {
-        let new: Vec<i32> = processes().into_iter().filter(|pid| !held.0.contains(pid)).collect();
+        let new: Vec<i32> =
+            processes().into_iter().filter(|pid| *pid != held.guardian && !held.pids.contains(pid)).collect();
         if new.is_empty() {
             break;
         }
         for pid in new {
-            // SAFETY: as above.
-            unsafe { libc::kill(pid, libc::SIGSTOP) };
-            held.0.push(pid);
+            held.stop(pid)?;
         }
     }
     let until = Instant::now() + Duration::from_secs(2);
-    for pid in &held.0 {
+    for pid in &held.pids {
         let stopped = || {
             fs::read_to_string(format!("/proc/{pid}/stat"))
                 .map_or(true, |stat| matches!(stat.rsplit(')').next().and_then(|s| s.trim().chars().next()), Some('T' | 't' | 'Z')))
@@ -123,7 +215,7 @@ fn hold() -> Held {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    held
+    Ok(held)
 }
 
 fn swap_all() -> Result<String, String> {
@@ -133,67 +225,137 @@ fn swap_all() -> Result<String, String> {
         zero(&mut pair.from);
         zero(&mut pair.to);
     }
-    let mut told = Told::default();
-    let mut buffer = vec![0u8; CHUNK + swaps.longest];
-    let began = Instant::now();
-    let held = hold();
-    told.processes = held.0.len();
-    for &pid in &held.0 {
-        memory(pid, &swaps, &mut buffer, &mut told);
+    let mut told = Told { forms_left: swaps.forms_left, ..Told::default() };
+    if swaps.longest > PAGE as usize {
+        return Err("a value is longer than a page in one of its forms".into());
     }
+    // One page more than a chunk, for values that cross into the next. Begins at a page, as reading past the file cache
+    // asks for.
+    let mut room = vec![0u8; CHUNK + 2 * PAGE as usize];
+    let skip = room.as_ptr().align_offset(PAGE as usize);
+    let buffer = &mut room[skip..skip + CHUNK + PAGE as usize];
+    let mut seen = HashSet::new();
+    let began = Instant::now();
+    let held = hold()?;
+    told.processes = held.pids.len();
+    for &pid in &held.pids {
+        memory(pid, &swaps, buffer, &mut seen, &mut told);
+    }
+    told.memory_ms = began.elapsed().as_millis();
     let mut files = Vec::new();
-    let device = fs::metadata("/").map_err(|e| format!("looking at /: {e}"))?.dev();
-    walk(Path::new("/"), device, &mut files);
+    for root in file_systems()? {
+        let device = fs::metadata(&root).map_err(|e| format!("looking at {}: {e}", root.display()))?.dev();
+        walk(&root, device, &mut files);
+    }
     for path in files {
-        file(&path, &swaps, &mut buffer, &mut told);
+        file(&path, &swaps, buffer, &mut told);
     }
     // SAFETY: takes no argument.
     unsafe { libc::sync() };
     drop(held);
     told.held_ms = began.elapsed().as_millis();
-    zero(&mut buffer);
+    zero(buffer);
     swaps.wipe();
     serde_json::to_string(&told).map_err(|e| e.to_string())
 }
 
-/// Replaces in what a process has mapped, by virtual address, so that a value across two pages is seen whole.
-fn memory(pid: i32, swaps: &Swaps, buffer: &mut [u8], told: &mut Told) {
+/// What a shared mapping maps: its device, inode and page. Postgres's shared memory is in every one of its processes.
+type Shared = (String, u64, u64);
+
+/// Replaces in what a process has mapped, by virtual address, so that a value across two pages is seen whole. Only pages
+/// that are there are read: reading one that never was used would make it.
+fn memory(pid: i32, swaps: &Swaps, buffer: &mut [u8], seen: &mut HashSet<Shared>, told: &mut Told) {
     let Ok(maps) = fs::read_to_string(format!("/proc/{pid}/maps")) else { return };
-    let Ok(memory) = File::options().read(true).write(true).open(format!("/proc/{pid}/mem")) else {
+    let open = |name: &str, write: bool| File::options().read(true).write(write).open(format!("/proc/{pid}/{name}"));
+    let (Ok(memory), Ok(pagemap)) = (open("mem", true), open("pagemap", false)) else {
         told.memory_unread += 1;
         return;
     };
     for line in maps.lines() {
-        let mut words = line.split_whitespace();
-        let (Some(range), Some(rights)) = (words.next(), words.next()) else { continue };
-        let name = words.nth(3).unwrap_or("");
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [range, rights, offset, device, inode, ..] = words[..] else { continue };
         let Some((from, to)) = range.split_once('-') else { continue };
-        let (Ok(from), Ok(to)) = (u64::from_str_radix(from, 16), u64::from_str_radix(to, 16)) else { continue };
-        if !rights.starts_with('r') || ["[vvar]", "[vvar_vclock]", "[vdso]", "[vsyscall]"].contains(&name) {
+        let hex = |text: &str| u64::from_str_radix(text, 16);
+        let (Ok(from), Ok(to), Ok(offset), Ok(inode)) = (hex(from), hex(to), hex(offset), inode.parse::<u64>()) else {
+            continue;
+        };
+        let (writable, shared) = (rights.as_bytes().get(1) == Some(&b'w'), rights.as_bytes().get(3) == Some(&b's'));
+        let name = words.get(5).copied().unwrap_or("");
+        // What only shows a file is changed in the file. The kernel's own pages hold no text of anyone's.
+        if !rights.starts_with('r')
+            || (inode != 0 && !writable)
+            || ["[vvar]", "[vvar_vclock]", "[vdso]", "[vsyscall]"].contains(&name)
+        {
             continue;
         }
-        let writable = rights.as_bytes().get(1) == Some(&b'w');
-        let mut at = from;
-        while at < to {
-            let length = buffer.len().min((to - at) as usize);
-            let bytes = &mut buffer[..length];
-            if memory.read_exact_at(bytes, at).is_err() {
-                told.memory_unread += 1;
-                at += CHUNK as u64;
+        let mut entries = vec![0u8; ((to - from) / PAGE * 8) as usize];
+        if pagemap.read_exact_at(&mut entries, from / PAGE * 8).is_err() {
+            told.memory_unread += 1;
+            continue;
+        }
+        // In memory (bit 63) or in swap (bit 62), and not already done through another process.
+        let wanted: Vec<bool> = entries
+            .chunks_exact(8)
+            .enumerate()
+            .map(|(number, entry)| {
+                let there = u64::from_le_bytes(entry.try_into().unwrap()) >> 62 != 0;
+                there && (!shared || seen.insert((device.to_owned(), inode, offset / PAGE + number as u64)))
+            })
+            .collect();
+        let mut page = 0;
+        while page < wanted.len() {
+            if !wanted[page] {
+                page += 1;
                 continue;
             }
-            let (mut changed, mut left) = (0, 0);
-            swaps.apply(bytes, |place, to| {
-                if writable && memory.write_all_at(to, at + place as u64).is_ok() { changed += 1 } else { left += 1 }
-            });
-            told.memory_changed += changed;
-            told.memory_left += left;
-            at += CHUNK as u64;
+            let end = page + wanted[page..].iter().take_while(|w| **w).count();
+            run(&memory, from + page as u64 * PAGE, from + end as u64 * PAGE, writable, swaps, buffer, told);
+            page = end;
         }
     }
 }
 
-/// The regular files on the root disk, without following links or leaving the disk.
+fn run(memory: &File, from: u64, to: u64, writable: bool, swaps: &Swaps, buffer: &mut [u8], told: &mut Told) {
+    let mut at = from;
+    while at < to {
+        let length = buffer.len().min((to - at) as usize);
+        let bytes = &mut buffer[..length];
+        if memory.read_exact_at(bytes, at).is_err() {
+            told.memory_unread += 1;
+        } else {
+            swaps.apply(bytes, |place, new| {
+                if writable && memory.write_all_at(new, at + place as u64).is_ok() {
+                    told.memory_changed += 1;
+                } else {
+                    told.memory_left += 1;
+                }
+            });
+            told.memory_bytes += length as u64;
+        }
+        at += CHUNK as u64;
+    }
+}
+
+/// Where every file system that can hold a customer's file is mounted: disks, and those that live in memory. The rest,
+/// such as /proc, only show what the kernel has.
+fn file_systems() -> Result<Vec<PathBuf>, String> {
+    let mounts = fs::read_to_string("/proc/self/mounts").map_err(|e| format!("reading the mounts: {e}"))?;
+    const SHOWN: [&str; 16] = [
+        "proc", "sysfs", "devpts", "mqueue", "cgroup", "cgroup2", "securityfs", "debugfs", "tracefs", "configfs", "bpf",
+        "pstore", "fusectl", "binfmt_misc", "autofs", "nsfs",
+    ];
+    Ok(mounts
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split(' ').skip(1);
+            let (place, kind, rights) = (words.next()?, words.next()?, words.next()?);
+            let read_only = rights.split(',').any(|r| r == "ro");
+            (!SHOWN.contains(&kind) && !read_only).then(|| PathBuf::from(place.replace("\\040", " ")))
+        })
+        .collect())
+}
+
+/// The regular files on one file system, without following links or leaving the disk.
 fn walk(folder: &Path, device: u64, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let Ok(about) = entry.metadata() else { continue };
@@ -208,8 +370,15 @@ fn walk(folder: &Path, device: u64, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Reads a file past the file cache where its file system can: filling the cache would use up memory, and in a fork every
+/// page used for the first time has to be copied by the host.
+fn open_to_read(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    File::options().read(true).custom_flags(libc::O_DIRECT).open(path).or_else(|_| File::open(path))
+}
+
 fn file(path: &Path, swaps: &Swaps, buffer: &mut [u8], told: &mut Told) {
-    let Ok(source) = File::open(path) else {
+    let Ok(source) = open_to_read(path) else {
         told.files_unread += 1;
         return;
     };
@@ -221,6 +390,8 @@ fn file(path: &Path, swaps: &Swaps, buffer: &mut [u8], told: &mut Told) {
             match source.read_at(&mut buffer[length..], at + length as u64) {
                 Ok(0) => break,
                 Ok(more) => length += more,
+                // Past the cache, a read has to begin at a block. Only the end of a file is ever read in part.
+                Err(_) if length % 512 != 0 => break,
                 Err(_) => {
                     told.files_unread += 1;
                     return;
@@ -247,25 +418,80 @@ fn file(path: &Path, swaps: &Swaps, buffer: &mut [u8], told: &mut Told) {
     told.file_places_changed += changed;
 }
 
-fn available_kib() -> Option<u64> {
-    let about = fs::read_to_string("/proc/meminfo").ok()?;
-    about.lines().find(|l| l.starts_with("MemAvailable:"))?.split_whitespace().nth(1)?.parse().ok()
-}
-
-/// Leaves a tenth of memory (at least 96 MiB) and 256 MiB of disk alone, and stops after 45 seconds.
+/// Overwrites what freed memory and deleted files left behind. It holds the other processes still meanwhile, so that
+/// nothing else needs the memory it takes, and leaves 24 MiB of it and 256 MiB of disk alone. It stops after 45 seconds.
+/// It proves nothing: the outside check decides.
 fn scrub() -> Result<String, String> {
     let until = Instant::now() + Duration::from_secs(45);
+    let held = hold()?;
     // SAFETY: takes no argument.
     unsafe { libc::sync() };
-    fs::write("/proc/sys/vm/drop_caches", "3").map_err(|e| format!("dropping the file cache: {e}"))?;
+    let drop_caches = || fs::write("/proc/sys/vm/drop_caches", "3").map_err(|e| format!("dropping the file cache: {e}"));
+    drop_caches()?;
+    let trimmed = trim();
+    let disk = if trimmed.is_none() { fill_disk(until)? } else { 0 };
+    drop_caches()?;
 
+    // If memory does run out, the kernel ends this process and no other.
+    fs::write("/proc/self/oom_score_adj", "1000").map_err(|e| format!("offering to be ended first: {e}"))?;
+    // The kernel keeps some memory back that no process may take. For now it keeps less.
+    let spare = "/proc/sys/vm/min_free_kbytes";
+    let kept = fs::read_to_string(spare).map_err(|e| format!("reading {spare}: {e}"))?;
+    let _ = fs::write(spare, "2048");
+    let mut memory = 0u64;
+    let mut blocks = Vec::new();
+    while Instant::now() < until && free_memory_kib().is_some_and(|free| free > 24 << 10) {
+        const BLOCK: usize = 1 << 20;
+        // SAFETY: a new private mapping, never read, unmapped below by its own address and length.
+        let at = unsafe {
+            let rights = libc::PROT_READ | libc::PROT_WRITE;
+            let kind = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_POPULATE;
+            libc::mmap(std::ptr::null_mut(), BLOCK, rights, kind, -1, 0)
+        };
+        if at == libc::MAP_FAILED {
+            break;
+        }
+        // The kernel has written zeros over every page of it already.
+        blocks.push((at, BLOCK));
+        memory += BLOCK as u64;
+    }
+    for (at, length) in blocks {
+        // SAFETY: as above.
+        unsafe { libc::munmap(at, length) };
+    }
+    let restored = fs::write(spare, kept.trim()).is_ok();
+    drop(held);
+    if !restored {
+        return Err(format!("{spare} could not be set back"));
+    }
+    Ok(serde_json::json!({
+        "memory_bytes": memory, "disk_bytes": disk, "disk_trimmed_bytes": trimmed, "ran_out_of_time": Instant::now() >= until,
+    })
+    .to_string())
+}
+
+/// Tells the disk which blocks no file has, so that they read as zeros. None when the disk cannot do that.
+fn trim() -> Option<u64> {
+    #[repr(C)]
+    struct Range {
+        start: u64,
+        length: u64,
+        shortest: u64,
+    }
+    const FITRIM: libc::c_ulong = 0xc018_5879;
+    let root = File::open("/").ok()?;
+    let mut range = Range { start: 0, length: u64::MAX, shortest: 0 };
+    // SAFETY: the kernel reads and writes one `Range`, which this is.
+    let done = unsafe { libc::ioctl(std::os::fd::AsRawFd::as_raw_fd(&root), FITRIM as _, &mut range) };
+    (done == 0).then_some(range.length)
+}
+
+fn fill_disk(until: Instant) -> Result<u64, String> {
     let filler = Path::new("/.nobody-scrub");
-    let mut disk = 0u64;
-    let ones = vec![0xffu8; CHUNK];
     let mut file = File::options().write(true).create_new(true).open(filler).map_err(|e| format!("the filler: {e}"))?;
-    let most = 2u64 << 30;
-    while disk < most && Instant::now() < until && free_disk().is_some_and(|free| free > 256 << 20) {
-        if file.write_all(&ones).is_err() {
+    let (zeros, mut disk) = (vec![0u8; CHUNK], 0);
+    while disk < 2 << 30 && Instant::now() < until && free_disk().is_some_and(|free| free > 256 << 20) {
+        if file.write_all(&zeros).is_err() {
             break;
         }
         disk += CHUNK as u64;
@@ -273,18 +499,12 @@ fn scrub() -> Result<String, String> {
     let _ = file.sync_all();
     drop(file);
     fs::remove_file(filler).map_err(|e| format!("removing the filler: {e}"))?;
-    let _ = fs::write("/proc/sys/vm/drop_caches", "3");
+    Ok(disk)
+}
 
-    let keep = (available_kib().ok_or("free memory is not known")? / 10).max(96 << 10);
-    let mut blocks: Vec<Vec<u8>> = Vec::new();
-    while Instant::now() < until && available_kib().is_some_and(|free| free > keep + (CHUNK as u64 >> 10)) {
-        blocks.push(vec![0xff; CHUNK]);
-    }
-    let memory = blocks.len() * CHUNK;
-    Ok(format!(
-        "{{\"memory_bytes\":{memory},\"disk_bytes\":{disk},\"ran_out_of_time\":{}}}",
-        Instant::now() >= until
-    ))
+fn free_memory_kib() -> Option<u64> {
+    let about = fs::read_to_string("/proc/meminfo").ok()?;
+    about.lines().find(|l| l.starts_with("MemFree:"))?.split_whitespace().nth(1)?.parse().ok()
 }
 
 fn free_disk() -> Option<u64> {

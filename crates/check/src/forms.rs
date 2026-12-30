@@ -103,7 +103,10 @@ fn forms(bytes: &[u8], folds: bool) -> Vec<(&'static str, Vec<u8>, bool)> {
         out.push(("utf-16le", text.encode_utf16().flat_map(u16::to_le_bytes).collect(), folds));
         out.push(("utf-16be", text.encode_utf16().flat_map(u16::to_be_bytes).collect(), folds));
         out.push(("json", json(text, false).into_bytes(), folds));
-        out.push(("json", json(text, true).into_bytes(), true));
+        // The digits of \u escapes come in either letter case. Without any, this is the form before it.
+        if !text.is_ascii() {
+            out.push(("json", json(text, true).into_bytes(), true));
+        }
     }
     // Hexadecimal digits are the same value in either letter case.
     out.push(("hex", bytes.iter().flat_map(|b| format!("{b:02x}").into_bytes()).collect(), true));

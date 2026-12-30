@@ -1,0 +1,24 @@
+version: 1
+source: shop-prod
+database: {kind: postgres, name: listmonk, user: listmonk}
+
+# What must not be in the copy.
+fields:
+  - subscribers.email
+  - subscribers.name
+  - subscribers.attribs.phone
+
+# Replaced everywhere they are, with what is made from them, so that the copy still works with its own new ones.
+credentials:
+  - {name: database password, env: POSTGRES_PASSWORD, role: listmonk}
+  - {name: API token, file: /shop/api-token, hash: sha256, column: users.password}
+  - {name: owner's password, file: /shop/admin-password, hash: bcrypt, column: users.password}
+
+checks:
+  health: checks/health.sh
+  bug: checks/bug.sh
+# The app's processes must be the very same ones after cleaning. The database's always must.
+keep: [/shop/listmonk]
+
+require: {unread_pages: 0, matches: 0, separate_from_source: true}
+expires_after: 24h

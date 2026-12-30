@@ -1,0 +1,241 @@
+"""One job, from a running machine to a copy that is either verified or refused. The order is the specification's.
+
+The journal says what happened and how often, never a value. Nothing here can mark a copy as released unless the outside
+check, the app, the bug and the network all passed for one frozen point."""
+
+from __future__ import annotations
+
+import json
+import secrets
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+import virtax
+
+from . import inventory
+from .adapters.postgres import Postgres
+from .check import Checker
+from .cluster import Cluster, Guest
+from .errors import Inconclusive, Refused
+from .policy import Policy
+
+PROCESSES = (
+    'for p in /proc/[0-9]*; do exe=$(readlink "$p/exe") || continue; stat=$(cat "$p/stat") || continue;'
+    ' set -- ${stat##*)}; echo "${p#/proc/} ${20} $exe"; done 2>/dev/null'
+)
+"""Process number, start time in ticks since the machine began, and program. After the name in brackets, /proc/PID/stat
+goes on with field 3, so that the start time, field 22, is the 20th."""
+
+
+@dataclass
+class Job:
+    policy: Policy
+    cluster: Cluster
+    checker: Checker
+    cleaner: Path
+    checks: Path
+    """The folder the policy's check scripts are named from."""
+    inspector_image: str
+    folder: Path
+    say: Callable[[str], None] = print
+    id: str = field(default_factory=lambda: "job-" + secrets.token_hex(5))
+    journal: dict = field(default_factory=dict)
+    machines: list[str] = field(default_factory=list)
+    disks: list[str] = field(default_factory=list)
+    points: list[str] = field(default_factory=list)
+    networks: list[str] = field(default_factory=list)
+
+    def write(self) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        new = self.folder / f"{self.id}.new"
+        new.write_text(json.dumps(self.journal, indent=2) + "\n", encoding="utf-8")
+        new.replace(self.folder / f"{self.id}.json")
+
+    @contextmanager
+    def stage(self, name: str) -> Iterator[dict]:
+        entry: dict = {"stage": name, "state": "running"}
+        self.journal["stages"].append(entry)
+        self.write()
+        began = time.monotonic()
+        try:
+            yield entry
+        except BaseException:
+            entry["state"] = "failed"
+            raise
+        else:
+            entry["state"] = "done"
+        finally:
+            entry["seconds"] = round(time.monotonic() - began, 2)
+            self.write()
+            self.say(f"{entry['state']:>7}  {entry['seconds']:7.1f} s  {name}")
+
+    def fork(self, point: virtax.Point, role: str) -> Guest:
+        """Every fork is alone on a network of its own, so that copies cannot reach each other either."""
+        network = self.cluster.network(f"{self.id}-{role}")
+        self.networks.append(network)
+        machine = self.cluster.fork(point, network, f"{self.id}-{role}", self.disks)
+        self.machines.append(machine)
+        return Guest(self.cluster.client, machine)
+
+    def drop(self, guest: Guest) -> None:
+        self.cluster.remove(guest.machine)
+        self.machines.remove(guest.machine)
+
+    def script(self, guest: Guest, name: str, seconds: int = 60) -> str:
+        """Runs one of the policy's checks. What it prints on its error output is not kept."""
+        done = guest.run(["bash", "-s"], (self.checks / name).read_bytes(), seconds=seconds)
+        if done.code != 0:
+            raise Refused(f"{name} failed in the copy, with exit code {done.code}")
+        return done.text.strip()
+
+    def alive(self, guest: Guest) -> set[str]:
+        """The processes that must be the very same ones after cleaning, by number and start time."""
+        said = guest.must("listing processes", ["bash", "-c", PROCESSES]).decode()
+        rows = (line.split(" ", 2) for line in said.splitlines())
+        app = {f"{pid} {began} {exe}" for pid, began, exe in rows if exe.removesuffix(" (deleted)") in self.policy.keep}
+        if not app:
+            raise Refused("none of the programs to keep runs in the copy")
+        return app | Postgres(guest, self.policy).alive()
+
+    def run(self) -> dict:
+        self.journal = {
+            "job": self.id,
+            "policy": self.policy.digest,
+            "source": self.policy.source,
+            "began": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "result": "running",
+            "stages": [],
+        }
+        try:
+            self._run()
+            self.journal["result"] = "verified"
+        except Refused as why:
+            self.journal["result"], self.journal["why"] = "refused", str(why)
+        except Inconclusive as why:
+            self.journal["result"], self.journal["why"] = "inconclusive", str(why)
+        except virtax.VirtaxError as why:
+            self.journal["result"], self.journal["why"] = "inconclusive", f"virtax: {type(why).__name__}: {why}"
+        finally:
+            if self.journal["result"] == "running":
+                self.journal["result"] = "interrupted"
+            self.write()
+        return self.journal
+
+    def _run(self) -> None:
+        with self.stage("capture") as told:
+            source = self.cluster.find(self.policy.source)
+            point = self.cluster.capture(source.id, f"{self.id}-source")
+            self.points.append(point.id)
+            told["point"] = point.id
+
+        with self.stage("inventory") as told:
+            reader = self.fork(point, "reader")
+            listed = inventory.take(reader, self.policy)
+            told["values"] = listed.counts
+            values = listed.for_checker()
+            self.drop(reader)
+
+        with self.stage("seal") as told:
+            copy = self.fork(point, "copy")
+            told["machine"] = copy.machine
+            told["tried"] = self.prove_sealed(copy, source)
+
+        with self.stage("before cleaning") as told:
+            kept = self.alive(copy)
+            told["processes_kept"] = len(kept)
+            told["memory"] = brief(self.checker.memory(copy.machine, values))
+
+        with self.stage("clean") as told:
+            told.update(self.clean(copy, listed))
+
+        with self.stage("test the app") as told:
+            told["health"] = self.script(copy, self.policy.health)
+            told["indexes_checked"] = Postgres(copy, self.policy).whole()
+            if gone := kept - self.alive(copy):
+                raise Refused(f"{len(gone)} processes or open transactions are not the same any more")
+            told["same_processes"] = len(kept)
+
+        with self.stage("freeze") as told:
+            self.cluster.pause(copy.machine)
+            candidate = self.cluster.capture(copy.machine, f"{self.id}-candidate")
+            self.points.append(candidate.id)
+            told["point"] = candidate.id
+
+        with self.stage("check memory") as told:
+            told["memory"] = memory = brief(self.checker.memory(copy.machine, values))
+        with self.stage("check disks") as told:
+            told["disks"] = disks = [brief(d) for d in self.check_disks(candidate, values)]
+        for answer in [memory, *disks]:
+            if answer["result"] == "inconclusive":
+                raise Inconclusive("; ".join(answer["why"]))
+            if answer["result"] != "clean":
+                raise Refused(f"the outside check found {answer['matches']} listed values in {answer['source']}")
+
+        with self.stage("test the bug") as told:
+            trial = self.fork(candidate, "trial")
+            told["health"] = self.script(trial, self.policy.health)
+            told["bug"] = self.script(trial, self.policy.bug, 90)
+            self.drop(trial)
+            if told["bug"] != "present":
+                raise Refused("the bug is gone from the copy")
+
+    def prove_sealed(self, copy: Guest, source: virtax.Placed) -> list[str]:
+        """Tries to get out; every way must fail."""
+        addresses = [d.address for d in source.shape.devices if isinstance(d, virtax.NetDevice) and d.address]
+        outside = ["1.1.1.1:443", "example.com:443", *(f"{a}:{self.policy.port}" for a in addresses)]
+        # The same way of trying has to work where it should, or its failing would prove nothing.
+        inside = f"127.0.0.1:{self.policy.port}"
+        copy.put("/run/nobody-clean", self.cleaner.read_bytes())
+        said = {a["to"]: a for a in json.loads(copy.must("trying the network", ["/run/nobody-clean", "reach", inside, *outside]))}
+        if set(said) != {inside, *outside} or not said[inside]["opened"]:
+            raise Inconclusive("the way the network is tried does not work in this machine")
+        if reached := [to for to in outside if said[to]["opened"] or (to.startswith("example.com") and said[to]["named"])]:
+            raise Refused(f"the sealed copy reached {', '.join(reached)}")
+        return outside
+
+    def clean(self, copy: Guest, listed: inventory.Inventory) -> dict:
+        database = Postgres(copy, self.policy)
+        database.ready()
+        swapped = json.loads(copy.sealed("replacing values", ["/run/nobody-clean", "swap"], listed.for_cleaner(), seconds=180))
+        database.settle()
+        scrubbed = json.loads(copy.must("scrubbing", ["/run/nobody-clean", "scrub"], seconds=120))
+        copy.must("removing the cleaner", ["rm", "/run/nobody-clean"])
+        return {"replaced": swapped, "scrubbed": scrubbed}
+
+    def check_disks(self, point: virtax.Point, values: bytes) -> list[dict]:
+        client = self.cluster.client
+        network = self.cluster.network(f"{self.id}-inspector")
+        self.networks.append(network)
+        image = client.image.oci(self.inspector_image)
+        self.disks.append(str(image.disk if isinstance(image.disk, str) else image.disk.id))
+        device = virtax.NetDevice(name="eth0", network=network, egress=False)
+        how = client.machine.create(image, command=["sleep"], args=["infinity"], devices=[device], name=f"{self.id}-inspector", wait=True)
+        inspector = self.cluster.arrived(how, "start")
+        self.machines.append(inspector)
+        return self.checker.disks(self.cluster, inspector, point, values, self.disks)
+
+    def tidy(self, keep: bool = False) -> list[str]:
+        """Removes what the job made. Returns what it could not remove, rather than hiding it."""
+        left, client = [], self.cluster.client
+        for things, remove in (
+            (self.machines, self.cluster.remove),
+            (self.points if not keep else self.points[:1], client.point.remove),
+            (self.disks, client.disk.remove),
+            (self.networks, client.network.remove),
+        ):
+            for thing in list(reversed(things)):
+                try:
+                    remove(thing)
+                    things.remove(thing)
+                except virtax.VirtaxError as why:
+                    left.append(f"{thing}: {type(why).__name__}")
+        return left
+
+
+def brief(answer: dict) -> dict:
+    """What goes in the journal: everything the checker said but the places of single findings."""
+    return {k: v for k, v in answer.items() if k != "findings"}

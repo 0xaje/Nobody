@@ -68,8 +68,19 @@ struct Half {
     first: bool,
 }
 
-fn hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+const EMPTY: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn more(hash: u64, byte: u8) -> u64 {
+    (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+/// A part's hash, taken from the page's edge inwards, so that the hashes of all lengths come from one pass.
+fn hash(part: &[u8], at_the_end: bool) -> u64 {
+    if at_the_end {
+        part.iter().rev().fold(EMPTY, |h, &b| more(h, b))
+    } else {
+        part.iter().fold(EMPTY, |h, &b| more(h, b))
+    }
 }
 
 impl<'a> Edges<'a> {
@@ -83,7 +94,7 @@ impl<'a> Edges<'a> {
             let bytes = &list[needle].0.bytes;
             let (into, part) =
                 if first { (&mut ends, &bytes[..split]) } else { (&mut starts, &bytes[split..]) };
-            into.entry(part.len()).or_default().entry(hash(part)).or_default().push(needle);
+            into.entry(part.len()).or_default().entry(hash(part, first)).or_default().push(needle);
         }
         Edges { needles: list, ends: ends.into_iter().collect(), starts: starts.into_iter().collect() }
     }
@@ -99,14 +110,16 @@ impl<'a> Edges<'a> {
 
     fn look(&self, number: u64, page: &[u8], lower: &[u8], out: &mut Vec<Half>) {
         for (first, table) in [(true, &self.ends), (false, &self.starts)] {
-            for (length, parts) in table {
-                if *length > PAGE {
-                    continue;
-                }
-                let range = if first { PAGE - length..PAGE } else { 0..*length };
-                let (exact, folded) = (&page[range.clone()], &lower[range]);
-                let mut take = |seen: &[u8], folds: bool| {
-                    for &needle in parts.get(&hash(seen)).into_iter().flatten() {
+            for (bytes, folds) in [(page, false), (lower, true)] {
+                let (mut hash, mut hashed) = (EMPTY, 0);
+                // The table is in order of length.
+                for (length, parts) in table.iter().take_while(|(length, _)| *length <= PAGE) {
+                    while hashed < *length {
+                        hash = more(hash, if first { bytes[PAGE - 1 - hashed] } else { bytes[hashed] });
+                        hashed += 1;
+                    }
+                    let seen = if first { &bytes[PAGE - length..] } else { &bytes[..*length] };
+                    for &needle in parts.get(&hash).into_iter().flatten() {
                         let (one, its) = self.needles[needle];
                         let split = if first { *length } else { one.bytes.len() - length };
                         let part = if first { &one.bytes[..split] } else { &one.bytes[split..] };
@@ -114,9 +127,7 @@ impl<'a> Edges<'a> {
                             out.push(Half { page: number, needle, split, first });
                         }
                     }
-                };
-                take(exact, false);
-                take(folded, true);
+                }
             }
         }
     }
@@ -170,6 +181,24 @@ fn chunks(source: &dyn Source, threads: usize, each: impl Fn(u64, &[u8], usize) 
     failed.into_inner()
 }
 
+/// Where anything can be: every stretch of pages that are not all zeros, with as much on both sides as one value is long,
+/// as the UTF-16 forms begin or end in a zero byte. Stretches that then touch are one, so that nothing is seen twice.
+fn spans(bytes: &[u8], longest: usize) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for (number, page) in bytes.chunks(PAGE).enumerate() {
+        if page.iter().all(|&b| b == 0) {
+            continue;
+        }
+        let from = (number * PAGE).saturating_sub(longest);
+        let to = (number * PAGE + page.len() + longest).min(bytes.len());
+        match out.last_mut() {
+            Some(last) if last.end >= from => last.end = to,
+            _ => out.push(from..to),
+        }
+    }
+    out
+}
+
 pub struct Asked {
     pub threads: usize,
     /// Whether the source is a machine's memory, whose page tables say which pages follow each other.
@@ -198,11 +227,14 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
 
     let failed = chunks(source, asked.threads, |from, bytes, own| {
         let (mut here, mut parts, mut tops) = (Vec::new(), Vec::new(), Vec::new());
-        for (search, list) in &searches {
-            let Some(search) = search else { continue };
-            for hit in search.find_overlapping_iter(bytes) {
-                if hit.start() < own {
-                    here.push(finding(&list[hit.pattern().as_usize()], from + hit.start() as u64, None));
+        for span in spans(bytes, needles.longest()) {
+            for (search, list) in &searches {
+                let Some(search) = search else { continue };
+                for hit in search.find_overlapping_iter(&bytes[span.clone()]) {
+                    let at = span.start + hit.start();
+                    if at < own {
+                        here.push(finding(&list[hit.pattern().as_usize()], from + at as u64, None));
+                    }
                 }
             }
         }
@@ -336,6 +368,22 @@ mod tests {
             put(&mut source, at, b"Amara.NWOSU@example.test");
             let told = told(&source, false);
             assert_eq!((told.matches, told.findings[0].at), (1, at as u64), "at {at}");
+        }
+    }
+
+    #[test]
+    fn a_wide_value_at_the_edge_of_empty_pages_is_found() {
+        for big in [false, true] {
+            let wide: Vec<u8> = EMAIL.iter().flat_map(|&b| if big { [0, b] } else { [b, 0] }).collect();
+            for at in [3 * PAGE - 1, 3 * PAGE, 4 * PAGE - wide.len(), 4 * PAGE - wide.len() + 1] {
+                let mut source = held(9);
+                put(&mut source, at, &wide);
+                // Among zeros the same bytes also read as the other UTF-16 form, one byte along.
+                let form = if big { "utf-16be" } else { "utf-16le" };
+                let found = told(&source, false).findings;
+                let right = found.iter().filter(|f| f.form == form && f.at == at as u64).count();
+                assert_eq!(right, 1, "{form} at {at}: {found:?}");
+            }
         }
     }
 

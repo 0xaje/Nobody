@@ -15,24 +15,35 @@ secret() { python3 -c 'import secrets; print(secrets.token_hex(16))'; }
 mkdir "$work/shop"; cp -r inside checks "$work/shop/"
 tar -xzf "$tar" -C "$work/shop" listmonk
 python3 make_customers.py "$work/shop" 200
-database=$(secret); secret >"$work/shop/api-token"; secret >"$work/shop/admin-password"
-printf '[app]\naddress = "0.0.0.0:9000"\n[db]\nhost = "127.0.0.1"\nport = 5432\nuser = "listmonk"\npassword = "%s"\ndatabase = "listmonk"\nssl_mode = "disable"\nmax_open = 10\nmax_idle = 10\nmax_lifetime = "300s"\n' "$database" >"$work/shop/config.toml"
 say() { echo "shop: $*" >&2; }
-net=$(vx network list --json | jq -r '(.networks? // .)[] | select(.name=="shop") | .id' | head -1)
-[ -n "$net" ] || net=$(vx network create --name shop --json | jq -r .id)
-say "Postgres 17"
-disk=$(vx disk from-image docker.io/library/postgres:17-bookworm --name "$name-boot" --json | jq -r .id)
-vx disk wait "$disk" >&2
-machine=$(vx machine create "$disk" --name "$name" --cpus 2 --memory 2G --net "eth0=$net" \
-    --env POSTGRES_USER=listmonk --env "POSTGRES_PASSWORD=$database" --env POSTGRES_DB=listmonk --wait --json | jq -r .id)
 inside() { vx machine exec "$machine" -- "$@"; }
+# A machine an earlier run left half made is taken up again: turning the image into a disk is the slow part.
+machine=$(vx machine list --json | jq -r --arg n "$name" '(.machines? // .)[] | select(.name==$n) | .id' | head -1)
+if [ -n "$machine" ]; then
+    say "taking up $machine again"
+    inside test ! -e /shop/ready || { say "it is already up"; echo "$machine"; exit 0; }
+    database=$(inside printenv POSTGRES_PASSWORD)
+else
+    database=$(secret)
+    net=$(vx network list --json | jq -r '(.networks? // .)[] | select(.name=="shop") | .id' | head -1)
+    [ -n "$net" ] || net=$(vx network create --name shop --json | jq -r .id)
+    say "Postgres 17"
+    disk=$(vx disk from-image docker.io/library/postgres:17-bookworm --name "$name-boot" --json | jq -r .id)
+    vx disk wait "$disk" >&2
+    machine=$(vx machine create "$disk" --name "$name" --cpus 2 --memory 2G --net "eth0=$net" \
+        --env POSTGRES_USER=listmonk --env "POSTGRES_PASSWORD=$database" --env POSTGRES_DB=listmonk --wait --json | jq -r .id)
+fi
+secret >"$work/shop/admin-password"
+printf '[app]\naddress = "0.0.0.0:9000"\n[db]\nhost = "127.0.0.1"\nport = 5432\nuser = "listmonk"\npassword = "%s"\ndatabase = "listmonk"\nssl_mode = "disable"\nmax_open = 10\nmax_idle = 10\nmax_lifetime = "300s"\n' "$database" >"$work/shop/config.toml"
 say "listmonk v6.2.0"
-tar -cz -C "$work" shop | inside tar -xz -C /
+tar -cz -C "$work" shop | vx machine exec --input "$machine" -- tar -xz -C /
 inside bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends curl >/dev/null 2>&1; curl --version | head -1' >&2
 inside bash -c "echo '127.0.0.1:5432:listmonk:listmonk:$database' >/root/.pgpass && chmod 600 /root/.pgpass"
 inside bash /shop/inside/start.sh >&2
-say "customers: $(inside bash /shop/inside/import.sh good.csv)"
-say "the broken file: $(inside bash /shop/inside/import.sh broken.csv)"
+# Kept in a variable first: a failure inside an argument would not stop the script.
+good=$(inside bash /shop/inside/import.sh good.csv); say "customers: $good"; [ "$good" = finished ]
+broken=$(inside bash /shop/inside/import.sh broken.csv); say "the broken file: $broken"; [ "$broken" = failed ]
 inside rm -f /shop/good.csv /shop/broken.csv
-say "$(inside bash /shop/checks/health.sh)"
+health=$(inside bash /shop/checks/health.sh); say "$health"
+inside touch /shop/ready
 echo "$machine"

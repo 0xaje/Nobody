@@ -6,6 +6,7 @@ description = "Replaces listed values inside a sealed copy of a virtax machine"
 license = "Apache-2.0"
 
 [dependencies]
+crypto_box = { version = "0.9", features = ["seal"] }
 base64 = "0.22"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

@@ -15,29 +15,42 @@ pub struct Pair {
 pub struct Swaps {
     /// Longest first within one key, so that a longer value wins over one it begins with.
     by_start: HashMap<[u8; 4], Vec<(Vec<u8>, Vec<u8>)>>,
-    /// Which first two bytes any form begins with: most places are passed over here.
-    starts: Vec<bool>,
+    /// One bit for each hash of the first four bytes of a form: nearly every place is passed over here.
+    starts: Vec<u64>,
     pub longest: usize,
+    /// Encoded forms that cannot be replaced, as the new one has another length.
+    pub forms_left: usize,
+}
+
+fn bit(key: [u8; 4]) -> usize {
+    (u32::from_le_bytes(key).wrapping_mul(0x9e37_79b1) >> 11) as usize
 }
 
 impl Swaps {
     pub fn new(pairs: &[Pair]) -> Result<Swaps, String> {
-        let mut made = Swaps { by_start: HashMap::new(), starts: vec![false; 1 << 16], longest: 0 };
+        let mut made = Swaps { by_start: HashMap::new(), starts: vec![0; 1 << 15], longest: 0, forms_left: 0 };
         for (number, pair) in pairs.iter().enumerate() {
+            if pair.from.contains(&0) || pair.to.contains(&0) {
+                return Err(format!("pair {} holds a zero byte", number + 1));
+            }
             if pair.from.len() != pair.to.len() {
                 return Err(format!("pair {} changes the length", number + 1));
             }
             let (from, to) = (forms(&pair.from), forms(&pair.to));
-            if from.len() != to.len() || from.iter().zip(&to).any(|(a, b)| a.len() != b.len()) {
-                return Err(format!("pair {} changes the length of an encoded form", number + 1));
-            }
             for (from, to) in from.into_iter().zip(to) {
                 if from.len() < SHORTEST {
                     continue;
                 }
+                // Percent-encoding makes three bytes of a "/", so a new hash can be longer than the old one in that form
+                // alone. The form is left as it is and counted; where it does occur, the outside check finds it.
+                if from.len() != to.len() {
+                    made.forms_left += 1;
+                    continue;
+                }
                 made.longest = made.longest.max(from.len());
-                made.starts[usize::from(from[0]) << 8 | usize::from(from[1])] = true;
-                let list = made.by_start.entry([from[0], from[1], from[2], from[3]]).or_default();
+                let key = [from[0], from[1], from[2], from[3]];
+                made.starts[bit(key) / 64] |= 1 << (bit(key) % 64);
+                let list = made.by_start.entry(key).or_default();
                 if !list.iter().any(|(seen, _)| *seen == from) {
                     list.push((from, to));
                 }
@@ -53,11 +66,16 @@ impl Swaps {
     pub fn apply(&self, bytes: &mut [u8], mut changed: impl FnMut(usize, &[u8])) -> usize {
         let (mut at, mut count) = (0, 0);
         while at + SHORTEST <= bytes.len() {
-            if !self.starts[usize::from(bytes[at]) << 8 | usize::from(bytes[at + 1])] {
+            let key = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
+            // No form has two zero bytes in a row, so none begins before the last of these.
+            if key == [0; 4] {
+                at += 3;
+                continue;
+            }
+            if self.starts[bit(key) / 64] >> (bit(key) % 64) & 1 == 0 {
                 at += 1;
                 continue;
             }
-            let key = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
             let hit = self.by_start.get(&key).and_then(|list| list.iter().find(|(from, _)| bytes[at..].starts_with(from)));
             if let Some((from, to)) = hit {
                 bytes[at..at + from.len()].copy_from_slice(to);
@@ -151,6 +169,28 @@ mod tests {
             assert_eq!(swaps().apply(&mut bytes, |_, _| {}), 1, "{}", String::from_utf8_lossy(whole));
             assert_eq!(bytes.len(), whole.len());
         }
+    }
+
+    #[test]
+    fn forms_with_zero_bytes_are_found_among_zeros() {
+        for before in 0..9 {
+            for big in [false, true] {
+                let wide = |t: &[u8]| t.iter().flat_map(|&b| if big { [0, b] } else { [b, 0] }).collect::<Vec<u8>>();
+                let around = |t: &[u8]| [vec![0; before], wide(t), vec![0; 9]].concat();
+                let mut bytes = around(b"amara.eze@example.test");
+                assert_eq!(swaps().apply(&mut bytes, |_, _| {}), 1, "{before} {big}");
+                assert_eq!(bytes, around(b"bqkfw.pzt@example.test"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_form_of_another_length_is_left_and_counted_and_the_others_are_replaced() {
+        let swaps = Swaps::new(&[Pair { from: b"$2a$ab/cd.ef".to_vec(), to: b"$2a$abcd/.//".to_vec() }]).unwrap();
+        assert!(swaps.forms_left > 0);
+        let mut bytes = b"x$2a$ab/cd.efx %242a%24ab%2Fcd.ef".to_vec();
+        assert_eq!(swaps.apply(&mut bytes, |_, _| {}), 1);
+        assert_eq!(bytes, b"x$2a$abcd/.//x %242a%24ab%2Fcd.ef");
     }
 
     #[test]

@@ -1,0 +1,140 @@
+"""The policy file: what must not be in the copy, and how to tell that the copy still works."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+SPAN = re.compile(r"(\d+)([mhd])\Z")
+
+
+class BadPolicy(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Field:
+    """A column, or one key of a JSON column: TABLE.COLUMN or TABLE.COLUMN.KEY."""
+
+    table: str
+    column: str
+    key: str | None
+
+    def __str__(self) -> str:
+        return ".".join(filter(None, (self.table, self.column, self.key)))
+
+
+@dataclass(frozen=True)
+class Credential:
+    """A secret, where it is read (`env` of the machine or `file`), and what else is made from it."""
+
+    name: str
+    env: str | None
+    file: str | None
+    role: str | None
+    """The database role whose password it is."""
+    hash: str | None
+    """sha256 or bcrypt: a column holds this hash of it."""
+    column: Field | None
+
+
+@dataclass(frozen=True)
+class Policy:
+    source: str
+    database: dict[str, str]
+    port: int
+    """Where the database listens inside the machine."""
+    fields: tuple[Field, ...]
+    credentials: tuple[Credential, ...]
+    health: str
+    bug: str
+    keep: tuple[str, ...]
+    """Programs whose processes must be the very same ones after cleaning."""
+    expires_after: timedelta
+    separate: bool
+    digest: str
+
+
+def _only(at: str, given: Any, known: set[str], needed: set[str]) -> dict[str, Any]:
+    if not isinstance(given, dict):
+        raise BadPolicy(f"{at} must be a mapping")
+    if unknown := set(given) - known:
+        # A misspelt rule must never pass for one that is met.
+        raise BadPolicy(f"{at} has unknown keys: {', '.join(sorted(map(str, unknown)))}")
+    if missing := needed - set(given):
+        raise BadPolicy(f"{at} lacks {', '.join(sorted(missing))}")
+    return given
+
+
+def _field(at: str, text: Any) -> Field:
+    parts = text.split(".") if isinstance(text, str) else []
+    if len(parts) not in (2, 3) or not all(WORD.match(p) for p in parts):
+        raise BadPolicy(f"{at} must be TABLE.COLUMN or TABLE.COLUMN.KEY")
+    return Field(parts[0], parts[1], parts[2] if len(parts) == 3 else None)
+
+
+def _credential(at: str, given: Any) -> Credential:
+    one = _only(at, given, {"name", "env", "file", "role", "hash", "column"}, {"name"})
+    if ("env" in one) == ("file" in one):
+        raise BadPolicy(f"{at} must have either env or file")
+    if ("hash" in one) != ("column" in one) or one.get("hash") not in (None, "sha256", "bcrypt"):
+        raise BadPolicy(f"{at}: hash is sha256 or bcrypt, and goes with column")
+    if one.get("role") is not None and not WORD.match(one["role"]):
+        raise BadPolicy(f"{at}.role is not a role's name")
+    column = _field(f"{at}.column", one["column"]) if "column" in one else None
+    return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column)
+
+
+def parse(text: str) -> Policy:
+    top = _only(
+        "the policy",
+        yaml.safe_load(text),
+        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after"},
+        {"version", "source", "database", "fields", "checks", "keep", "expires_after"},
+    )
+    if top["version"] != 1:
+        raise BadPolicy("version must be 1")
+    database = _only("database", top["database"], {"kind", "name", "user", "port"}, {"kind", "name", "user"})
+    if database["kind"] != "postgres":
+        raise BadPolicy("database.kind must be postgres: no other adapter exists yet")
+    port = database.pop("port", 5432)
+    if not isinstance(port, int) or not 0 < port < 1 << 16:
+        raise BadPolicy("database.port is not a port")
+    if not all(isinstance(v, str) and WORD.match(v) for v in database.values()):
+        raise BadPolicy("database has a name that is not a plain word")
+    if not isinstance(top["fields"], list) or not top["fields"]:
+        raise BadPolicy("fields must list at least one field")
+    checks = _only("checks", top["checks"], {"health", "bug"}, {"health", "bug"})
+    # What the policy may ask for is only ever stricter: none of these can be turned off yet.
+    require = _only("require", top.get("require") or {}, {"unread_pages", "matches", "separate_from_source"}, set())
+    if require.get("unread_pages", 0) != 0 or require.get("matches", 0) != 0:
+        raise BadPolicy("require.unread_pages and require.matches can only be 0")
+    if not isinstance(top["keep"], list) or not top["keep"]:
+        raise BadPolicy("keep must list at least one program")
+    span = SPAN.match(str(top["expires_after"]))
+    if not span:
+        raise BadPolicy("expires_after must be a number and m, h or d, such as 24h")
+    return Policy(
+        source=str(top["source"]),
+        database=database,
+        port=port,
+        fields=tuple(_field(f"fields[{n}]", f) for n, f in enumerate(top["fields"])),
+        credentials=tuple(_credential(f"credentials[{n}]", c) for n, c in enumerate(top.get("credentials") or [])),
+        health=str(checks["health"]),
+        bug=str(checks["bug"]),
+        keep=tuple(map(str, top["keep"])),
+        expires_after=timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[span[2]]: int(span[1])}),
+        separate=bool(require.get("separate_from_source", True)),
+        digest=hashlib.sha256(text.encode()).hexdigest(),
+    )
+
+
+def load(path: Path) -> Policy:
+    return parse(path.read_text(encoding="utf-8"))

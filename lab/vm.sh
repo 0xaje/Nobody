@@ -21,12 +21,22 @@ users:
     sudo: ALL=(ALL) NOPASSWD:ALL
     ssh_authorized_keys: ["$(cat "$dir/key.pub")"]
 package_update: false
+# KVM gives virtax's machines a steady clock only where this VM's own clock is the processor's counter. On kvm-clock, a
+# machine's clock was seen to stand still after a fork.
+write_files:
+  - path: /etc/default/grub.d/90-nobody-clock.cfg
+    content: |
+      GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT clocksource=tsc tsc=reliable"
+runcmd:
+  - [sh, -c, "echo tsc >/sys/devices/system/clocksource/clocksource0/current_clocksource; update-grub"]
+  # Automatic updates restart every service, virtax among them, in the middle of whatever runs.
+  - [systemctl, mask, --now, apt-daily.timer, apt-daily-upgrade.timer, apt-daily.service, apt-daily-upgrade.service, unattended-upgrades.service, fwupd-refresh.timer]
 END
     cloud-localds "$dir/seed.img" "$dir/user-data" "$dir/meta-data"
     ;;
 run)
     exec qemu-system-x86_64 -name nobody-lab -machine q35,accel=kvm -cpu host \
-        -smp "${CPUS:-4}" -m "${MEMORY:-8G}" -display none -serial "file:$dir/console.log" \
+        -smp "${CPUS:-4}" -m "${MEMORY:-8G}" -display none -vga none -serial "file:$dir/console.log" \
         -drive "file=$dir/disk.qcow2,if=virtio,discard=unmap,cache=writeback" \
         -drive "file=$dir/seed.img,if=virtio,format=raw,readonly=on" \
         -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:7400-:7400 \
