@@ -1,0 +1,12 @@
+target/
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+# Private run state: replacement lists never live here, but keys and jobs do.
+.nobody/
+.virtax-state/
+*.key
+.env
+lab/*.img

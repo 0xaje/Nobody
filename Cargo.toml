@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/check"]
+
+[profile.release]
+lto = "thin"
+panic = "abort"
+strip = true
