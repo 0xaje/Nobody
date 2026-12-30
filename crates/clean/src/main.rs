@@ -14,8 +14,8 @@ mod swap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -46,8 +46,9 @@ fn main() -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("swap") => swap_all(),
         Some("scrub") => scrub(),
+        Some("wipe") => wipe(&args[1..]),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {
@@ -373,7 +374,6 @@ fn walk(folder: &Path, device: u64, out: &mut Vec<PathBuf>) {
 /// Reads a file past the file cache where its file system can: filling the cache would use up memory, and in a fork every
 /// page used for the first time has to be copied by the host.
 fn open_to_read(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
     File::options().read(true).custom_flags(libc::O_DIRECT).open(path).or_else(|_| File::open(path))
 }
 
@@ -432,42 +432,42 @@ fn scrub() -> Result<String, String> {
     let disk = if trimmed.is_none() { fill_disk(until)? } else { 0 };
     drop_caches()?;
 
-    // If memory does run out, the kernel ends this process and no other.
-    fs::write("/proc/self/oom_score_adj", "1000").map_err(|e| format!("offering to be ended first: {e}"))?;
-    // The kernel keeps some memory back that no process may take. For now it keeps less.
-    let spare = "/proc/sys/vm/min_free_kbytes";
-    let kept = fs::read_to_string(spare).map_err(|e| format!("reading {spare}: {e}"))?;
-    let _ = fs::write(spare, "2048");
-    let mut memory = 0u64;
-    let mut blocks = Vec::new();
-    while Instant::now() < until && free_memory_kib().is_some_and(|free| free > 24 << 10) {
-        const BLOCK: usize = 1 << 20;
-        // SAFETY: a new private mapping, never read, unmapped below by its own address and length.
-        let at = unsafe {
-            let rights = libc::PROT_READ | libc::PROT_WRITE;
-            let kind = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_POPULATE;
-            libc::mmap(std::ptr::null_mut(), BLOCK, rights, kind, -1, 0)
-        };
-        if at == libc::MAP_FAILED {
-            break;
-        }
-        // The kernel has written zeros over every page of it already.
-        blocks.push((at, BLOCK));
-        memory += BLOCK as u64;
-    }
-    for (at, length) in blocks {
-        // SAFETY: as above.
-        unsafe { libc::munmap(at, length) };
-    }
-    let restored = fs::write(spare, kept.trim()).is_ok();
     drop(held);
-    if !restored {
-        return Err(format!("{spare} could not be set back"));
+    Ok(serde_json::json!({"disk_bytes": disk, "disk_trimmed_bytes": trimmed}).to_string())
+}
+
+/// Loads the kernel module that clears freed memory. It does its work while it loads, and then always refuses to stay.
+fn wipe(args: &[String]) -> Result<String, String> {
+    use std::os::fd::AsRawFd;
+    let [module, hint] = args else { return Err("wipe needs the module and the map of pages".into()) };
+    let file = File::open(module).map_err(|e| format!("opening the module: {e}"))?;
+    let mut log = File::options().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/kmsg").map_err(|e| format!("the kernel's log: {e}"))?;
+    log.seek(SeekFrom::End(0)).map_err(|e| format!("the kernel's log: {e}"))?;
+    let words = std::ffi::CString::new(format!("hint={hint}")).map_err(|e| e.to_string())?;
+    // The module clears a thread's send buffer only while the thread is stopped.
+    let held = hold()?;
+    // SAFETY: an open file, a text that ends in a zero byte, and no flags.
+    let done = unsafe { libc::syscall(libc::SYS_finit_module, file.as_raw_fd(), words.as_ptr(), 0) };
+    let why = std::io::Error::last_os_error();
+    drop(held);
+    if done == 0 || why.raw_os_error() != Some(libc::ECANCELED) {
+        return Err(format!("the module did not do its work: {why}"));
     }
-    Ok(serde_json::json!({
-        "memory_bytes": memory, "disk_bytes": disk, "disk_trimmed_bytes": trimmed, "ran_out_of_time": Instant::now() >= until,
-    })
-    .to_string())
+
+    // One record of the log for each read.
+    let mut record = [0u8; 8192];
+    while let Ok(length @ 1..) = log.read(&mut record) {
+        let line = String::from_utf8_lossy(&record[..length]);
+        if let Some((_, told)) = line.lines().next().and_then(|l| l.split_once("nobody_wipe: ")) {
+            let told: serde_json::Map<String, serde_json::Value> = told
+                .split_whitespace()
+                .filter_map(|word| word.split_once('='))
+                .filter_map(|(name, value)| Some((name.to_owned(), value.parse::<u64>().ok()?.into())))
+                .collect();
+            return serde_json::to_string(&told).map_err(|e| e.to_string());
+        }
+    }
+    Err("the module said nothing of its work".into())
 }
 
 /// Tells the disk which blocks no file has, so that they read as zeros. None when the disk cannot do that.
@@ -500,11 +500,6 @@ fn fill_disk(until: Instant) -> Result<u64, String> {
     drop(file);
     fs::remove_file(filler).map_err(|e| format!("removing the filler: {e}"))?;
     Ok(disk)
-}
-
-fn free_memory_kib() -> Option<u64> {
-    let about = fs::read_to_string("/proc/meminfo").ok()?;
-    about.lines().find(|l| l.starts_with("MemFree:"))?.split_whitespace().nth(1)?.parse().ok()
 }
 
 fn free_disk() -> Option<u64> {

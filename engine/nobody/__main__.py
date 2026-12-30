@@ -29,6 +29,7 @@ def main() -> int:
             cluster=Cluster(client),
             checker=Checker(str(given.programs / "nobody-check")),
             cleaner=given.programs / "nobody-clean",
+            wiper=given.programs / "nobody_wipe.ko",
             checks=given.policy.parent,
             inspector_image=given.inspector_image,
             folder=given.jobs,

@@ -2,6 +2,7 @@
 //!
 //!   nobody-check regions                    lists the memory regions virtax's module holds
 //!   nobody-check memory REGION  < VALUES    checks one region
+//!   nobody-check occupied REGION            writes one bit for each page, set where the page is not all zeros
 //!   nobody-check disk PATH      < VALUES    checks a disk, an image or an exported memory layer
 //!
 //! It answers one JSON object. Exit codes: 0 clean, 1 something was found, 3 inconclusive, 2 it could not run.
@@ -59,11 +60,19 @@ fn answer() -> Result<ExitCode, String> {
             let region = regions.into_iter().find(|r| r.name == name).ok_or(format!("no region is named {name}"))?;
             check(&Memory { module, region: region.name, size: region.size }, format!("memory {name}"), true)
         }
+        ["occupied", name] => {
+            let module = module()?;
+            let regions = module.regions().map_err(|e| format!("listing regions: {e}"))?;
+            let region = regions.into_iter().find(|r| r.name == name).ok_or(format!("no region is named {name}"))?;
+            let bits = scan::occupied(&Memory { module, region: region.name, size: region.size });
+            std::io::Write::write_all(&mut std::io::stdout(), &bits).map_err(|e| format!("writing the map: {e}"))?;
+            Ok(ExitCode::SUCCESS)
+        }
         ["disk", path] => {
             let image = Image::open(path).map_err(|e| format!("opening {path}: {e}"))?;
             check(&image, format!("disk {path}"), false)
         }
-        _ => Err("usage: nobody-check regions | memory REGION | disk PATH   (values on standard input)".into()),
+        _ => Err("usage: nobody-check regions | memory REGION | occupied REGION | disk PATH   (values on standard input)".into()),
     }
 }
 

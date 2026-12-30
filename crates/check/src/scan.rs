@@ -199,6 +199,23 @@ fn spans(bytes: &[u8], longest: usize) -> Vec<std::ops::Range<usize>> {
     out
 }
 
+/// One bit for each page, the lowest first: set where the page holds anything, or could not be read.
+pub fn occupied(source: &dyn Source) -> Vec<u8> {
+    let pages = (source.size() / PAGE as u64) as usize;
+    let mut bits = vec![0u8; pages.div_ceil(8)];
+    let mut buffer = vec![0u8; 1024 * PAGE];
+    for first in (0..pages).step_by(1024) {
+        let bytes = &mut buffer[..(pages - first).min(1024) * PAGE];
+        let read = source.read((first * PAGE) as u64, bytes).is_ok();
+        for (number, page) in bytes.chunks(PAGE).enumerate() {
+            if !read || page.iter().any(|&b| b != 0) {
+                bits[(first + number) / 8] |= 1 << ((first + number) % 8);
+            }
+        }
+    }
+    bits
+}
+
 pub struct Asked {
     pub threads: usize,
     /// Whether the source is a machine's memory, whose page tables say which pages follow each other.
@@ -385,6 +402,14 @@ mod tests {
                 assert_eq!(right, 1, "{form} at {at}: {found:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_map_of_pages_that_hold_anything_is_exact() {
+        let mut source = held(11);
+        put(&mut source, 0, b"x");
+        put(&mut source, 9 * PAGE - 1, b"xy");
+        assert_eq!(occupied(&source), [0b0000_0001, 0b0000_0011]);
     }
 
     #[test]

@@ -31,14 +31,24 @@ class Checker:
             raise Inconclusive(f"the check of {where} contradicts itself")
         return said
 
-    def memory(self, machine: str, values: bytes) -> dict:
+    def region(self, machine: str) -> str:
         listed = subprocess.run([*self.root, self.program, "regions"], capture_output=True, check=False)
         if listed.returncode != 0:
             raise Inconclusive("the machine's memory could not be listed on this worker")
         regions = [r["name"] for r in json.loads(listed.stdout) if r["memory"] == f"virtax-{machine}"]
         if len(regions) != 1:
             raise Inconclusive(f"{len(regions)} memory regions belong to the copy on this worker, not one")
-        done = subprocess.run([*self.root, self.program, "memory", regions[0]], input=values, capture_output=True, check=False)
+        return regions[0]
+
+    def occupied(self, machine: str) -> bytes:
+        """One bit for each page of the machine's memory, set where it holds anything."""
+        done = subprocess.run([*self.root, self.program, "occupied", self.region(machine)], capture_output=True, check=False)
+        if done.returncode != 0:
+            raise Inconclusive("the machine's memory could not be mapped")
+        return done.stdout
+
+    def memory(self, machine: str, values: bytes) -> dict:
+        done = subprocess.run([*self.root, self.program, "memory", self.region(machine)], input=values, capture_output=True, check=False)
         return self._answer(done.returncode, done.stdout, "memory")
 
     def disks(self, cluster: Cluster, inspector: str, point: virtax.Point, values: bytes, made: list[str]) -> list[dict]:
