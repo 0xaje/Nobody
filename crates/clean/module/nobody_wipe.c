@@ -8,21 +8,27 @@
  * description of it, so taking all free memory starves the machine for as long as that lasts.
  *
  * The kernel also keeps, for each thread, the buffer it last sent from over the network, with what was sent still in it.
- * Those of stopped threads are cleared too, where the thread is the only holder left and so nothing will read them.
+ * Those of stopped threads are cleared too, but for the parts that a message not yet read still uses.
  *
  * Loading it does the work and always "fails" with -ECANCELED, so that it never stays in the copy. How it went is in the
  * kernel's log. The outside check that follows judges the result, not this module.
  */
+#include <linux/fdtable.h>
+#include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/highmem.h>
 #include <linux/kernel_read_file.h>
 #include <linux/ktime.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/net.h>
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
+#include <linux/skbuff.h>
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
+#include <net/sock.h>
+#include <net/tcp.h>
 
 static char *hint;
 module_param(hint, charp, 0400);
@@ -95,26 +101,127 @@ static bool is_free(unsigned long pfn)
 	return false;
 }
 
+/* The parts of one buffer that messages still use. One bit is eight bytes. */
+#define MOST_BYTES (PAGE_SIZE << 3)
+static struct {
+	struct page *page;
+	struct sock *seen[256];
+	int seen_count, uses;
+	bool unsure;
+	DECLARE_BITMAP(used, MOST_BYTES / 8);
+} look;
+
+static void look_at(struct sk_buff *skb)
+{
+	int i;
+
+	/* What a message is made of can be shared with another, which then holds the buffer once for both. */
+	if (skb_cloned(skb))
+		look.unsure = true;
+	if (skb_has_frag_list(skb))
+		look.unsure = true;
+	for (i = 0; i < skb_shinfo(skb)->nr_frags; i++) {
+		const skb_frag_t *frag = &skb_shinfo(skb)->frags[i];
+		unsigned long from;
+
+		if (skb_frag_is_net_iov(frag) || compound_head(skb_frag_page(frag)) != look.page)
+			continue;
+		from = (skb_frag_page(frag) - look.page) * PAGE_SIZE + skb_frag_off(frag);
+		if (from + skb_frag_size(frag) > MOST_BYTES) {
+			look.unsure = true;
+			continue;
+		}
+		bitmap_set(look.used, from / 8, DIV_ROUND_UP(from % 8 + skb_frag_size(frag), 8));
+		look.uses++;
+	}
+}
+
+static int look_in_file(const void *unused, struct file *file, unsigned int fd)
+{
+	struct socket *socket = sock_from_file(file);
+	struct sock *sk = socket ? socket->sk : NULL;
+	struct sk_buff *skb;
+	struct rb_node *node;
+	int i;
+
+	if (!sk || (sk->sk_family != AF_INET && sk->sk_family != AF_INET6) || sk->sk_protocol != IPPROTO_TCP ||
+	    sk->sk_type != SOCK_STREAM)
+		return 0;
+	for (i = 0; i < look.seen_count; i++)
+		if (look.seen[i] == sk)
+			return 0;
+	if (look.seen_count == ARRAY_SIZE(look.seen)) {
+		look.unsure = true;
+		return 0;
+	}
+	look.seen[look.seen_count++] = sk;
+
+	bh_lock_sock(sk);
+	if (sock_owned_by_user(sk)) {
+		look.unsure = true;
+	} else if (sk->sk_state != TCP_LISTEN) {
+		skb_queue_walk(&sk->sk_receive_queue, skb)
+			look_at(skb);
+		skb_queue_walk(&sk->sk_write_queue, skb)
+			look_at(skb);
+		for (node = rb_first(&sk->tcp_rtx_queue); node; node = rb_next(node))
+			look_at(rb_to_skb(node));
+		for (node = rb_first(&tcp_sk(sk)->out_of_order_queue); node; node = rb_next(node))
+			look_at(rb_to_skb(node));
+	}
+	bh_unlock_sock(sk);
+	return 0;
+}
+
 static void send_buffers(void)
 {
-	struct task_struct *process, *thread;
+	struct task_struct *process, *thread, *other, *one;
 
 	rcu_read_lock();
 	for_each_process_thread(process, thread) {
 		struct page *page = READ_ONCE(thread->task_frag.page);
-		int i;
+		unsigned long i;
+		int holders;
 
 		if (!page)
 			continue;
-		/* A thread that is not stopped may be writing into it. A second holder is a message not yet read. */
-		if (!task_is_stopped(thread) || page_count(page) != 1) {
+		holders = page_count(page);
+		memset(&look, 0, sizeof(look));
+		look.page = page;
+		if (holders > 1) {
+			for_each_process_thread(other, one) {
+				if (!thread_group_leader(one))
+					continue;
+				task_lock(one);
+				if (one->files) {
+					local_bh_disable();
+					iterate_fd(one->files, 0, look_in_file, NULL);
+					local_bh_enable();
+				}
+				task_unlock(one);
+			}
+		}
+		/*
+		 * A thread that is not stopped may be writing into it, and a holder that was not found may still read from
+		 * it: then it is left as it is, and the outside check decides.
+		 */
+		if (!task_is_stopped(thread) || compound_nr(page) * PAGE_SIZE > MOST_BYTES || look.unsure ||
+		    look.uses + 1 != holders || page_count(page) != holders) {
 			buffers_left++;
-			pr_info("nobody_wipe left the buffer of %s (%d) at frame %lu: stopped=%d holders=%d\n",
-				thread->comm, thread->pid, page_to_pfn(page), task_is_stopped(thread), page_count(page));
+			pr_info("nobody_wipe left the buffer of %s (%d) at frame %lu: stopped=%d holders=%d found=%d unsure=%d\n",
+				thread->comm, thread->pid, page_to_pfn(page), task_is_stopped(thread), holders, look.uses,
+				look.unsure);
 			continue;
 		}
-		for (i = 0; i < compound_nr(page); i++)
-			clear_frame(page + i);
+		for (i = 0; i < compound_nr(page); i++) {
+			u64 *at = kmap_local_page(page + i);
+			unsigned int word;
+
+			for (word = 0; word < PAGE_SIZE / 8; word++)
+				if (!test_bit(i * (PAGE_SIZE / 8) + word, look.used))
+					at[word] = 0;
+			kunmap_local(at);
+		}
 		buffers++;
 	}
 	rcu_read_unlock();

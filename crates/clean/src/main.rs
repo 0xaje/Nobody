@@ -9,6 +9,7 @@
 //! cannot open. Opened, PAIRS is one JSON object a line, {"from": BASE64, "to": BASE64}. The answer is counts, never
 //! values.
 
+mod free;
 mod swap;
 
 use serde::{Deserialize, Serialize};
@@ -430,10 +431,11 @@ fn scrub() -> Result<String, String> {
     drop_caches()?;
     let trimmed = trim();
     let disk = if trimmed.is_none() { fill_disk(until)? } else { 0 };
+    let small = free::clear()?;
     drop_caches()?;
 
     drop(held);
-    Ok(serde_json::json!({"disk_bytes": disk, "disk_trimmed_bytes": trimmed}).to_string())
+    Ok(serde_json::json!({"disk_bytes": disk, "disk_trimmed_bytes": trimmed, "disk_cleared_bytes": small}).to_string())
 }
 
 /// Loads the kernel module that clears freed memory. It does its work while it loads, and then always refuses to stay.

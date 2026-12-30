@@ -4,18 +4,17 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. **Finish the wiper.** `crates/clean/module/nobody_wipe.c` builds with `build.sh VIRTAX_SOURCE` (4 to 5 minutes the
-   first time). To do:
-   - add `nobody-check occupied REGION`, which writes one bit per page that is not all zeros. Region offsets matched
-     guest page numbers on a 2 GiB machine; machines over 3 GiB are untested;
-   - replace the memory filling in `scrub()` (`crates/clean/src/main.rs`) by loading the module with `finit_module`, after
-     sync, trim and dropping caches. `ECANCELED` is its success;
-   - before that, lower `min_free_kbytes`, and set it back after. The kernel keeps small per-processor lists of free pages
-     that the module does not empty yet (run the taking on each processor);
-   - call it from `Job.clean` in `engine/nobody/pipeline.py`.
-   Not known: whether the module loads, whether all symbols it needs are exported, and how fast it is.
-2. **Explain the 24 of 200 sampled matches in larger kernel pages** and the 2 matches and 1 split on the disk.
-   `nobody-check` prints each finding's place; `/proc/kpageflags` in the copy says what a page is.
+1. **Clear the last values in memory.** The wiper works and is connected: 9,060 matches fell to 53 in a whole job. Left,
+   all found and explained on a fork:
+   - about 40 in freed small kernel blocks (slab), left by network messages. Plan: in the module, on each processor,
+     allocate, zero and free some hundreds of blocks of every `kmalloc` size and kind, before the pages are cleared;
+   - 9 of the real database password in memory of virtax's own agent, which runs outside the container's process
+     namespace, so that the cleaner cannot see it. `set_env` changes the record, but the agent's old copy stays. Plan:
+     give the module the few credential pairs, to replace in every marked page.
+2. **Clear the last values on disk.** Two old blocks of a deleted `.pgpass`. ext4 had set them aside for new small files,
+   so neither the trim nor its map of free space shows them. Plan, before trimming in `scrub()`: with the app stopped,
+   open and unlink a file, `fallocate` more than is free (it fails with `ENOSPC` and makes ext4 give such blocks back),
+   close it and sync.
 3. **Get one job to pass whole**, the bug check on the cleaned copy included.
 4. **Prove refusal:** plant a listed value after cleaning, and see the job refused.
 5. **The machine's own record:** the database password in the machine's variables travels with a point.
@@ -33,8 +32,8 @@ In the WSL distribution, as root, with the lab VM running (`lab/vm.sh run`) and 
     lab/vm.sh ssh 'bash -s' < lab/tidy.sh     removes what jobs left
     python -m pytest -q               unit tests, in the VM's ~/nobody
 
-`lab/build.sh`, `lab/job.sh` and `lab/tidy.sh` were tidied up from private scripts for this handoff and have not been run
-in this form.
+The kernel module is built on its own: `crates/clean/module/build.sh VIRTAX_SOURCE /root/target/module`. `lab/job.sh`
+copies it into the VM.
 
 The VM's one worker has room for two or three 2 GiB machines, so tidy up after a job run with `--leave`. A sleeping laptop
 breaks a run. Never touch the machine `shop-prod` except to capture it: it holds the triggered bug.

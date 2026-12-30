@@ -11,14 +11,14 @@ Last updated 30 December 2026.
 | Example shop | working | listmonk 6.2.0 and Postgres 17 with 200 invented customers, and the real bug triggered |
 | Whole pipeline, `python -m nobody make` | blocked | Every stage up to the disk check has run. The copy is refused, because the outside check still finds listed values. **No copy has ever been verified** |
 | Sealing | experimental | In the copy, attempts to reach the internet, a name and the source's database all fail, while the same attempt inside works |
-| Cleaning a live copy | experimental | listmonk and Postgres stay the same processes with the same open transaction. 200 customers, healthy, `amcheck` passes on 11 indexes. Takes about 216 s |
-| F8 memory inspection from outside | experimental | 2 GiB in 10 to 20 s, 0 pages unread. 9,060 matches before cleaning, 3,571 after |
-| Freed memory | blocked | The 3,571 matches sit in free pages. Sampled: 176 of 200 in free memory, 24 in larger kernel pages not yet explained |
-| `nobody_wipe` kernel module | not yet implemented | Written, and it builds for virtax's guest kernel. **Never loaded, not connected to the pipeline** |
-| F9 disk inspection | experimental | A 10 GiB virtax disk read whole in about 123 s. 2 matches and 1 unresolved split remain after cleaning, cause unknown |
+| Cleaning a live copy | experimental | listmonk and Postgres stay the same processes with the same open transaction. 200 customers, healthy, `amcheck` passes on 11 indexes. Takes about 230 s |
+| F8 memory inspection from outside | experimental | 2 GiB in 8 to 20 s, 0 pages unread. In the last whole job 9,000 matches before cleaning, 53 after |
+| Freed memory | experimental | `nobody_wipe` clears the free pages an outside map marks, and threads' network buffers, in 2 to 24 s. Small freed kernel blocks still hold about 40 values |
+| virtax's agent in the guest | blocked | Its memory keeps the machine's old password. The cleaner cannot see it from the container |
+| F9 disk inspection | experimental | A 10 GiB virtax disk read whole in 120 to 145 s. 2 matches and 1 unresolved split remain, in blocks ext4 has set aside |
 | F38 values across pages | experimental | Unit tests, and real address spaces rebuilt. No live planted split yet |
 | F13 bug preservation | experimental | In forks of the source the bug check says present as captured and absent after restarting listmonk. **Not yet run on a cleaned copy**, nor against the public fix |
-| Machine record in the control plane | not yet implemented | A point carries the database password in the machine's variables. Neither checked nor cleaned |
+| Machine record in the control plane | experimental | The copy's variables get the invented password, and the frozen point's record is checked: 0 values. Machines with secrets from a store are refused |
 | Everything else in F1 to F45 | not yet implemented | Specified in `SPEC.md`. That includes separation, signed evidence, the final CLI, API, web app and other databases |
 
 No copy has been separated or released yet. No virtax bug has been confirmed, so `bugs/` is empty.

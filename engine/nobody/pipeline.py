@@ -16,7 +16,7 @@ from pathlib import Path
 
 import virtax
 
-from . import inventory
+from . import inventory, record
 from .adapters.postgres import Postgres
 from .check import Checker
 from .cluster import Cluster, Guest
@@ -152,6 +152,8 @@ class Job:
             told["memory"] = brief(self.checker.memory(copy.machine, values))
 
         with self.stage("clean") as told:
+            # First, as every command started in the copy is given the record's variables.
+            told["variables_replaced"] = record.replace(self.cluster.client, copy.machine, listed.pairs)
             told.update(self.clean(copy, listed))
 
         with self.stage("test the app") as told:
@@ -167,6 +169,12 @@ class Job:
             self.points.append(candidate.id)
             told["point"] = candidate.id
 
+        with self.stage("check the record") as told:
+            # A point read anew, as the cluster keeps it.
+            kept_by_virtax = [self.cluster.client.point.get(candidate.id), self.cluster.client.machine.get(copy.machine)]
+            told["values_found"] = found = record.holds(kept_by_virtax, listed.pairs)
+            if found:
+                raise Refused(f"virtax's record of the copy holds {found} listed values")
         with self.stage("check memory") as told:
             told["memory"] = memory = brief(self.checker.memory(copy.machine, values))
         with self.stage("check disks") as told:
@@ -246,5 +254,6 @@ class Job:
 
 
 def brief(answer: dict) -> dict:
-    """What goes in the journal: everything the checker said but the places of single findings."""
-    return {k: v for k, v in answer.items() if k != "findings"}
+    """What goes in the journal: everything the checker said, and of single findings the first few places."""
+    first = [{k: f[k] for k in ("kind", "form", "at")} for f in answer.get("findings", [])[:12]]
+    return {k: v for k, v in answer.items() if k != "findings"} | ({"first": first} if first else {})

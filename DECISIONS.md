@@ -47,11 +47,12 @@ its own: it restarts, and the bug is gone. Helpers end by themselves, with time 
 
 On `kvm-clock` a forked machine's clock was seen to stand still. With `tsc` as the VM's clock, forks' clocks ran.
 
-## 8. Freed memory is cleared from inside the kernel
+## 8. Freed memory is cleared from inside the kernel, in place
 
 Filling memory from a process failed: in a fork the first use of a page is copied by the host, at about 1.3 MB/s here, so
-time ran out. The plan: the outside checker maps which pages hold anything, and a small kernel module takes the free
-pages and clears only those. The checker still judges the result. Not yet proven.
+time ran out. Taking all free pages in a kernel module froze the machine, as even the kernel's description of each page
+has to be copied. Now the outside checker maps which pages hold anything, and the module asks for each of those, under
+the allocator's lock, whether it is free, and clears it where it lies. The checker still judges the result.
 
 ## 9. What must stay the same process
 
