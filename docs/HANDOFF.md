@@ -4,11 +4,15 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. **Finish the checks on a cleaned copy.** In the last whole job (job-7e1c55a250) the outside check of memory was clean:
-   524,288 of 524,288 pages read, 0 matches, 0 unresolved splits. The app was healthy, with the same processes. Then the
-   disk check lost its connection. It now runs detached in the inspector (`_detached` in `engine/nobody/check.py`), on two
-   processors, and lets go of the file cache as it reads. None of these three changes has been seen to finish yet.
-2. On a fork, both old values on disk were gone after the scrub. No whole disk check has confirmed it.
+1. **Explain the one possible split value on disk.** The last whole job (job-7e1c55a250) had a clean memory check: every
+   page read, 0 matches. Its frozen disk was then checked apart from the job, detached: 2,621,440 of 2,621,440 pages read,
+   0 matches, but 1 value that may be split across pages, so the answer is inconclusive and the copy may not be released.
+   One such split was there in earlier jobs too. Have the checker say where it is, then see what lies there: a real half of
+   a value has to be cleared, and one that chance explains has to be proven so. Do not loosen the rule to pass.
+   That check took 653 s, on battery and before the checker let go of the file cache; measure it again.
+2. **The bug check on a cleaned copy has still not run.** The fork for it started, but virtax answered "the machine's
+   worker, or init in the machine, does not answer" to the first command. Cause unknown. The same words ended the job's
+   disk check. See whether the lab was overloaded or asleep before calling it a virtax bug.
 3. **Run one whole job** (`lab/job.sh --leave`) and see it end verified, the bug check on the cleaned copy included. That
    bug check has never run.
 4. **Prove refusal:** plant a listed value after cleaning, and see the job refused.

@@ -15,7 +15,7 @@ Last updated 30 December 2026.
 | F8 memory inspection from outside | experimental | 2 GiB in 7 to 20 s, 0 pages unread. In the last whole job: clean, 0 matches |
 | Freed memory | experimental | `nobody_wipe` clears free pages, freed kernel blocks and network buffers. One whole job, 0 matches after it |
 | virtax's agent in the guest | experimental | The module replaces the old password in its memory. One whole job, 0 matches after it |
-| F9 disk inspection | experimental | A 10 GiB disk was read whole in 120 to 145 s, with 2 matches. Both were gone on a fork after a fix; not confirmed by a whole disk check. The detached version has not been seen to finish |
+| F9 disk inspection | experimental | A 10 GiB disk of a cleaned copy read whole by the detached check: 0 matches, 1 possible split value not explained, so inconclusive |
 | F38 values across pages | experimental | Unit tests, and real address spaces rebuilt. No live planted split yet |
 | F13 bug preservation | experimental | In forks of the source the bug check says present as captured and absent after restarting listmonk. **Not yet run on a cleaned copy**, nor against the public fix |
 | Machine record in the control plane | experimental | The copy's variables get the invented password, and the frozen point's record is checked: 0 values. Machines with secrets from a store are refused |
