@@ -4,14 +4,14 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. `source_gone.py` with the final programs, on a cluster with nothing but `shop-prod` in it; `killed.py` as a whole (about half
-   an hour).
-2. Connected machines live (`nobody together ../examples/shop/privacy.yaml ../examples/shop/privacy-two.yaml`, after `up.sh shop-prod`,
-   `up.sh shop-two` and `connect.sh shop-two shop-prod`), and `tests/live/api.py`. See `STATUS.md` for how far each is.
-3. The rest of `SPEC.md`: the bug against the public fix, accuracy tests, MySQL and SQLite, SDKs, CI, teams.
+1. `killed.py` as a whole was started on the lab on 31 December, 18:55 Lagos time: its result is at the end of `~/last.log` there. If it says
+   PASSED, say so in `STATUS.md` (Recovery) and in the README.
+2. The second public run (53006780421) tests the newer code from nothing: see the repository's Actions page.
+3. The rest of `SPEC.md`: MySQL and SQLite, SDKs, CI, teams.
 4. The team's own steps are in `docs/SUBMIT.md`.
 
-Done with the final programs: ten runs in a row, `planted.py`, `proof.py`, the shop with Redis, and the public run on GitHub.
+Done with the final programs: ten runs in a row, `planted.py`, `proof.py`, the shop with Redis,
+`source_gone.py`, `api.py`, `fix.py`, `guard.py`, two connected machines, and the first public run on GitHub.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 

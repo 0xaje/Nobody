@@ -82,7 +82,7 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
 - **Killed at each of its stages:** nothing was ever released, the copy had no way out, and production was unchanged.
   `nobody recover` first left things behind in 3 cases ([bugs 005 and 006](bugs/README.md)). Fixed, and those 3 pass.
 - **A real value put back after cleaning,** in memory or on disk: refused, by the check that should see it.
-- **Production deleted:** the copy still ran, with its bug, 0 matches and none of production's memory layers.
+- **Production and every other machine and point deleted:** the copy still ran, with its bug, 0 matches and none of production's memory layers.
 - **The signed file attacked:** any changed byte, an expired, revoked or other policy's file, or one signed for other memory,
   another disk or another configuration opens nothing.
 - **The checker measured:** 1,200 values in each of 10 readings, 0 missed, and 0 of as many lookalikes counted. What it cannot
