@@ -79,7 +79,7 @@ def main(client: virtax.Client, path: Path, stages: list[str]) -> bool:
             told = [json.loads(file.read_text()) for file in jobs.glob("job-*.json")]
             if any(t["by"]["pid"] == job.pid and now(t) for t in told):
                 break
-            time.sleep(0.02)
+            time.sleep(0.002)
         hit = job.poll() is None
         if hit:
             os.killpg(job.pid, signal.SIGKILL)

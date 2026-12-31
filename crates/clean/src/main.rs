@@ -10,6 +10,7 @@
 //!   nobody-clean sqlite ask FILE < SQL              asks a SQLite database, beside the app that has it open
 //!   nobody-clean sqlite old FILE  what its log, its free pages and unused parts of pages hold: only for a machine that is
 //!                                 thrown away
+//!   nobody-clean innodb FOLDER    reads every page of MySQL's tables, and counts those with a wrong checksum
 //!   nobody-clean reach WHERE...   tries to open a connection to each HOST:PORT, and says which it could
 //!
 //! `swap` first prints a public key, made for this run alone, and then reads the pairs sealed to it (a libsodium sealed
@@ -18,6 +19,7 @@
 //! values.
 
 mod free;
+mod innodb;
 mod redis;
 mod rewrite;
 mod sqlite;
@@ -61,9 +63,10 @@ fn main() -> ExitCode {
         Some("wipe") => wipe(&args[1..]),
         Some("rewrite") => rewrite::rewrite(&args[1..]),
         Some("redis") => in_redis(&args[1..]),
+        Some("innodb") if args.len() == 2 => innodb::check(&args[1]),
         Some("sqlite") => sqlite::run(&args[1..]),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | innodb FOLDER | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {
@@ -426,6 +429,16 @@ fn open_to_read(path: &Path) -> std::io::Result<File> {
 }
 
 fn file(path: &Path, swaps: &Swaps, buffer: &mut [u8], told: &mut Told) {
+    if innodb::is(path) {
+        match innodb::swap(path, swaps) {
+            Ok(changed) => {
+                told.files_changed += usize::from(changed > 0);
+                told.file_places_changed += changed;
+            }
+            Err(_) => told.files_unread += 1,
+        }
+        return;
+    }
     let Ok(source) = open_to_read(path) else {
         told.files_unread += 1;
         return;
