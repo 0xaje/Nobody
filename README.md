@@ -75,6 +75,10 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
   0 after, in 2 GiB of memory and 10 GiB of disk read whole. Reading memory from the host goes at 2.25 GiB a second.
 - **With Redis beside Postgres:** [verified too](results/redis.proof), with customers that are only in Redis found and replaced, and
   all 207 keys looked up again.
+- **Listmonk's own public fix, tried in the copy** ([test](tests/live/fix.py)): the bug is there; after a restart it is gone, so it is
+  live state; the same broken file brings it back; with the fix, it does not. All without a customer.
+- **Two connected machines** copied together (`nobody together`): both verified ([1](results/together-shop-prod.proof),
+  [2](results/together-shop-two.proof)). Each customer is the same invented person on both, and the copies find each other again.
 - **Killed at each of its stages:** nothing was ever released, the copy had no way out, and production was unchanged.
   `nobody recover` first left things behind in 3 cases ([bugs 005 and 006](bugs/README.md)). Fixed, and those 3 pass.
 - **A real value put back after cleaning,** in memory or on disk: refused, by the check that should see it.
