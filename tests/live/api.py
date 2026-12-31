@@ -60,7 +60,7 @@ def main(client: virtax.Client, policies: Path) -> bool:
     expect("it stops", ask("DELETE", f"/jobs/{first}")[0] == 202)
     service.running[f"{first}-recover"].wait(90)
     told = json.loads(ask("GET", f"/jobs/{first}")[1])
-    expect("stopped, it has released nothing", told["result"] == "interrupted" and not told["released"], told)
+    expect("stopped, it has released nothing", told["result"] == "interrupted" and not told["released"] and told["cleared"], told)
     expect("and has left nothing", there() == before, there() - before)
 
     second = json.loads(ask("POST", "/jobs", {"policy": "privacy"})[1])["job"]

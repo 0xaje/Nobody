@@ -10,6 +10,7 @@ Every bug found while building Nobody, in Nobody or elsewhere. None of these rep
 | [004](004-refused-open-left-a-disk.md) | A refused `nobody open` left a disk behind and did not say so | Nobody | solved | |
 | [005](005-killed-job-kept-a-memory-region.md) | A job killed while it took digests left a memory region that recovery did not remove | Nobody | solved | |
 | [006](006-killed-while-clearing-up.md) | A job killed after its end, while it cleared up, was not recovered | Nobody | solved | |
+| [007](007-stopped-through-the-api-not-cleared.md) | A job stopped through the HTTP API was not cleared up | Nobody | fixed, live test being repeated | |
 
 No bug in virtax has been confirmed. One thing was seen and could not be repeated: on 30 December, clocks of forked machines
 stood still on a host whose own clock was `kvm-clock`. On 31 December, with virtax 0.1.29, 4 of 4 forks' clocks ran there.

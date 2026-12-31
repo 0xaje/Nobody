@@ -13,8 +13,11 @@ from nobody import serve
 # In place of the engine: writes a journal as it does, and then waits to be stopped.
 ENGINE = """
 import json, sys, time, pathlib, os
-from nobody import recover
+from nobody import recover, serve
 folder, args = pathlib.Path(sys.argv[1]), sys.argv[2:]
+# As the command does: a name that is not a job's is refused.
+if "--id" in args and not serve.JOB.fullmatch(args[args.index("--id") + 1]):
+    raise SystemExit(2)
 if "recover" in args or args[-2:-1] == ["revoke"]:
     print(json.dumps({"did": args[-1]})); raise SystemExit
 job = args[args.index("--id") + 1]
@@ -74,6 +77,7 @@ def test_one_job_at_a_time_and_the_same_key_is_the_same_job(service):
     assert ask(service, "POST", "/v1/jobs", {"policy": "privacy"}, Idempotency_Key="a") == (200, json.dumps({"job": job}).encode())
     assert ask(service, "POST", "/v1/jobs", {"policy": "privacy"}, Idempotency_Key="b")[0] == 409
     assert ask(service, "DELETE", f"/v1/jobs/{job}")[0] == 202
+    assert service.running[f"{job}-recover"].wait(10) == 0
     assert json.loads(ask(service, "GET", f"/v1/jobs/{job}")[1])["result"] == "interrupted"
     assert ask(service, "DELETE", f"/v1/jobs/{job}")[0] == 409
     assert json.loads(ask(service, "POST", f"/v1/jobs/{job}/revoke")[1]) == {"did": job}

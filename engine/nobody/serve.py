@@ -24,7 +24,7 @@ from pathlib import Path
 from . import evidence, policy, recover, release, report
 
 JOB = re.compile(r"job-[0-9a-f]{10}")
-SHOWN = ("job", "what", "source", "group", "began", "result", "why", "released", "removed", "stages")
+SHOWN = ("job", "what", "source", "group", "began", "result", "why", "released", "removed", "cleared", "stages")
 
 
 class Problem(Exception):
@@ -106,13 +106,13 @@ class Service:
 
     # What can be done.
 
-    def start(self, *what: str, job: str) -> None:
-        with (self.jobs / f"{job}.log").open("wb") as log:
-            self.running[job] = subprocess.Popen([*self.command, "--id", job, *what], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    def start(self, *what: str, name: str) -> None:
+        with (self.jobs / f"{name}.log").open("wb") as log:
+            self.running[name] = subprocess.Popen([*self.command, *what], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
     def busy(self) -> str | None:
         # poll() also lets go of a program that ended. One that never came to a journal is kept, to say why.
-        self.running = {job: one for job, one in self.running.items() if one.poll() is None or not (self.jobs / f"{job}.json").exists()}
+        self.running = {job: one for job, one in self.running.items() if one.poll() is None or (JOB.fullmatch(job) and not (self.jobs / f"{job}.json").exists())}
         return next((job for job, one in self.running.items() if one.poll() is None), None)
 
     def make(self, asked: dict, key: str | None) -> tuple[int, dict]:
@@ -129,7 +129,7 @@ class Service:
             if now := self.busy():
                 raise Problem(409, f"{now} is running: one at a time")
             self.jobs.mkdir(parents=True, exist_ok=True)
-            self.start("make", "--policy", str(path), job=job)
+            self.start("--id", job, "make", "--policy", str(path), name=job)
         return 202, {"job": job}
 
     def cancel(self, job: str) -> dict:
@@ -140,7 +140,7 @@ class Service:
                 raise Problem(409, "this job is not running, or was not started here")
             one.send_signal(signal.SIGTERM)
             one.wait(30)
-            self.start("recover", job=f"{job}-recover")
+            self.start("recover", name=f"{job}-recover")
         return {"job": job, "result": "interrupted"}
 
     def revoke(self, job: str) -> dict:
