@@ -1,0 +1,32 @@
+# Limits
+
+What Nobody does not do, or does not prove. A verified copy is one in which the listed values were not found in the places
+and forms below. It is not a promise that no personal data is left.
+
+**What is looked for**
+
+- Only the values of the fields and credentials that the policy lists. `detect` suggests more columns, and it can miss some.
+- As UTF-8, UTF-16, base64 in all three alignments, hexadecimal, URL-encoded and JSON-escaped text; emails in any letter case.
+- Not inside compressed or encrypted data. Postgres values that are compressed or stored apart from their rows are refused.
+- Values so short that they turn up by chance are counted in `values_too_short` and not looked for.
+- Part of a value whose other part is nowhere is not reported.
+
+**Where**
+
+- All of the machine's memory, every block of its disks, and virtax's record of it (its variables, command and labels).
+- A page that cannot be read makes the result inconclusive.
+
+**What it works with today**
+
+- One machine with Postgres in it. The example, listmonk 6.2.0 with Postgres 17 and 200 invented customers, is the only app
+  it was tried on.
+- virtax 0.1.29 with the patch in `patches/virtax`, on one worker, on x86-64. With normal virtax a separate copy is refused.
+- Values are replaced by others of the same length. A copy that keeps checksums over them would be refused or break, and
+  the app's own checks have to show that.
+
+**What the proof says**
+
+- The signature shows that the file was not changed, and which key signed it. It does not prove that the checks were right.
+- Whoever has the signing key, or is root on the worker, can make a false one. See `THREAT-MODEL.md`.
+- It is about the copy as it was checked. What a machine made from it does later is not covered.
+- The label `virtax.same-as` is taken on trust by the patched virtax. Nobody sets it only after comparing the disks.

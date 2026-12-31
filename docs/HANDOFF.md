@@ -4,13 +4,10 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. **Done on 31 December:** 4 of 4 whole jobs verified on Boxd, and `tests/live/planted.py` refused in memory and on disk.
-   The Boxd lab has run virtax 0.1.29 since, as 0.1.27 could start a machine over another machine's memory. The laptop's
-   lab still has 0.1.27. The kernel module works on both.
-2. **Done on 31 December:** separation from the source, in the main command (decision 12, `nobody-sever`, `engine/nobody/sever.py`).
-   It needs virtax built with `patches/virtax` (`patches/README.md` says how), which the Boxd lab runs. `lab/boxd.sh make`
-   installs normal virtax. The laptop's lab has 0.1.27, for which the patch was not tried.
-3. **Signed evidence** (Nobody Proof), then the hard and failure tests, ten runs, and on through `SPEC.md`.
+1. Ten whole runs of the final programs, with their signed files in `results/` (`tests/live/runs.sh`, then
+   `tests/live/results.py`), and `planted.py`, `source_gone.py`, `proof.py` and `killed.py` with the same programs.
+2. The rest of `SPEC.md`: MySQL and Redis, connected machines, daily copies, the public run, the bug against the public fix,
+   accuracy tests, the API, the web application and teams.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 
@@ -20,7 +17,7 @@ In the WSL distribution, as root, with the lab VM running (`lab/vm.sh run`) and 
 (`lab/install-virtax.sh`). In the VM, `~/virtax.env` holds virtax's address and token (never print it), `~/venv` has
 `virtax==0.1.29 pynacl pyyaml bcrypt pytest`, and `examples/shop/up.sh` makes the example shop.
 
-    lab/build.sh                      tests, then builds our three programs
+    lab/build.sh                      tests, then builds our four programs
     lab/job.sh --leave                one whole job, about 9 minutes; the journal is in ~/.nobody/jobs
     lab/vm.sh ssh 'bash -s' < lab/tidy.sh     removes what jobs left
     python -m pytest -q               unit tests, in the VM's ~/nobody
@@ -31,11 +28,17 @@ copies it into the VM.
 The VM's one worker has room for two or three 2 GiB machines, so tidy up after a job run with `--leave`. A sleeping laptop
 breaks a run: keep it plugged in, with standby off. Never touch the machine `shop-prod` except to capture it: it holds the triggered bug.
 
+## The live tests
+
+Run on the lab, from `~/nobody/engine`, with `. ~/virtax.env`, `NOBODY_PROGRAMS=$HOME/bin` and `PYTHONPATH=.`. Each says PASSED
+or FAILED: `proof.py` (40 s), `planted.py`, `source_gone.py` (it deletes `shop-prod`: run `examples/shop/up.sh` after it),
+`unreadable.sh`, `killed.py` (a quarter of an hour; name stages to run only those). Never copy new code there while one runs.
+
 ## Boxd
 
 `lab/boxd.sh` makes and uses a machine there; its steps were first done by hand on 31 December, and the script as a whole has
 been run from nothing (about 100 s). The organisers confirmed 0.1.27 on Boxd's kernel 6.18.0-boxd7; it needs `linux-headers-$(uname -r)`, which
-`lab/install-virtax.sh` adds. A whole job takes about 70 s there. Hibernate the machine when idle: `lab/boxd.sh sleep`.
+`lab/install-virtax.sh` adds. A whole job takes about 2 minutes there. The machine has 8 processors and 32 GiB since 31 December. Hibernate the machine when idle: `lab/boxd.sh sleep`.
 
 ## Keeping secrets out
 

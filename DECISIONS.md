@@ -87,3 +87,30 @@ whoever sets the label, so this is for operators only, and Nobody sets it only a
 
 The final machine is then started, frozen, and only then checked: what is released is what was checked. With normal virtax
 such a job is refused with that reason. `separate_from_source: false` makes a copy that still rests on the source's layers.
+
+## 13. The signed file has digests of the very bytes that were checked (31 December 2026)
+
+The checker makes its digest of memory and of each disk while it searches them. After the last check the frozen point's own
+bytes are read again, memory through a region over its layers and disks through new copies, and must give the same digests:
+those of the point are signed, so what is released is what was checked. `nobody open` reads them a third time, from the copy
+it has just started, sealed, before it says which machine it is.
+
+`nobody-proof` judges a signed file from that file alone, and something missing counts as failed. The engine writes that a
+copy is released only after that program allows it. The signature shows who signed and that nothing was changed since.
+
+## 14. Every credential is tried both ways (31 December 2026)
+
+In throwaway forks, the copy's password or token must work on the copy and fail on the source, and the source's the other way
+round. That the right one works shows that the way of trying works. Postgres in Docker lets anyone in from 127.0.0.1, so
+the database is tried over the machine's network address.
+
+## 15. Clearing up is written down first (31 December 2026)
+
+Each command writes a journal before it makes anything, and later what must stay. `nobody recover` takes up every journal
+whose program is gone and that does not say it has cleared up. Things are found by the job's id in their names, also regions of
+memory, as a crash can come before an id is written down.
+
+## 16. A column that looks personal and is not in the policy stops the job (31 December 2026)
+
+With `detect`, every column of the database is searched, and keys inside JSON too. What is found must be listed as a field or a
+credential, or under `reviewed`, by a person. A warning would be passed over. It can miss some, and says so.
