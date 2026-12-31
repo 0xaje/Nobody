@@ -25,6 +25,8 @@ def main(client: virtax.Client, path: Path) -> bool:
     asked = policy.load(path)
     if os.environ.get("NOBODY_DISPOSABLE") != asked.source or asked.source != "shop-prod":
         raise SystemExit("this deletes the source: name it in NOBODY_DISPOSABLE, on a disposable lab only")
+    if [m.name for m in client.machine.list()] != [asked.source] or client.point.list():
+        raise SystemExit("other machines or points are there: with them, nothing would show that the copy needs none")
     programs = Path(os.environ.get("NOBODY_PROGRAMS", "/usr/local/bin"))
     job = Job(
         policy=asked,
@@ -46,7 +48,7 @@ def main(client: virtax.Client, path: Path) -> bool:
     # The list is read while the source is still there to read it from.
     source = job.cluster.find(asked.source)
     first = client.point.get(job.points[0])
-    values = inventory.take(job.fork(first, "reader"), asked).for_checker()
+    values = inventory.decide([inventory.read(job.fork(first, "reader"), asked)])[0].for_checker()
     candidate = client.point.get(job.points[1])
     print("left behind:", job.tidy(keep=True))
     job.cluster.remove(source.id)
