@@ -42,3 +42,11 @@ breaks a run: keep it plugged in, with standby off. Never touch the machine `sho
 Nothing has been made there. Before spending credits, make one small machine and check that `/dev/kvm` exists and that the
 kernel is 6.17 or later: virtax needs both. Do not install virtax 0.1.27 on Boxd until the organisers confirm it works with
 their kernel. Stop machines when idle.
+
+Boxd's documentation shows a machine on kernel 6.18 and `/dev/kvm` handed on to a container. Neither has been tried by us.
+
+## Keeping secrets out
+
+`git config core.hooksPath .githooks` turns on a check that stops a commit holding what looks like a password or key. On
+30 December GitGuardian flagged commit a85aa0f (f926e06 after the authors were corrected): an invented password in
+`tests/unit/test_record.py`. It was never a real one, and tests now make such values up as they run.

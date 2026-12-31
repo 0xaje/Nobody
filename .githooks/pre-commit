@@ -1,0 +1,20 @@
+#!/bin/bash
+# Stops a commit that adds a file or a line that looks like a password, token or key. It says where, never what.
+# Turned on for a clone by: git config core.hooksPath .githooks
+set -uo pipefail
+bad=0
+say() { echo "not committed: $1" >&2; bad=1; }
+
+while IFS= read -r file; do
+    # A file that .gitignore names can still be added by force.
+    ! git check-ignore -q --no-index -- "$file" || say "$file is a file that .gitignore keeps out"
+    git show ":$file" | grep -qaE \
+        -e '-----BEGIN [A-Z ]*PRIVATE KEY' \
+        -e '(ghp|gho|ghs|ghu)_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{30}|(AKIA|ASIA)[A-Z0-9]{16}|xox[abprs]-[A-Za-z0-9-]{10}|sk-[A-Za-z0-9_-]{20}' \
+        -e 'eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}' \
+        -e '[a-z]+://[^/ :@"$<{]+:[^/ :@"$<{]{6,}@' && say "$file holds what looks like a key, or an address with a password"
+    git show ":$file" | grep -qaiE \
+        '(password|passwd|secret|token|api[_-]?key)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9+/_.!@#%^&*-]{10,}["'"'"']' \
+        && say "$file sets a password, token or key to a fixed text"
+done < <(git diff --cached --name-only --diff-filter=ACMR)
+exit $bad

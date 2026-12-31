@@ -10,3 +10,18 @@ dist/
 *.key
 .env
 lab/*.img
+# Anything that holds a password, token or key.
+*.env
+.env.*
+*.pem
+*.p12
+*.pfx
+.pgpass
+id_rsa*
+id_ed25519*
+api-key
+api-token
+admin-password
+*credentials*.json
+secrets/
+/lab/key*
