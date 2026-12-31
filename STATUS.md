@@ -33,6 +33,7 @@ Last updated 31 December 2026.
 | F16 connected machines | experimental | `nobody together`: paused and captured at one moment, one list for all, all released or none. One live run on 31 December: two shops both verified, and on one sealed network the copies still agree on the same 200 people, with a token of one that opens the other. Two machines, one worker; connections that were open are not kept |
 | F22 HTTP API | experimental | `nobody serve`, on 127.0.0.1 only, with a full and a reading token. It runs the same command. Unit tests; reading was tried on real jobs. No SDKs, webhooks or users |
 | Web application | experimental | One page over the API: jobs as they run, evidence, verify, open, revoke. Looking at real jobs, their evidence and verifying were tried in a browser; starting, stopping, opening and revoking from it were not |
+| F43 accuracy of the checker | working | `tests/live/accuracy.py`: 1,200 invented values in each of 10 rows of forms, 0 missed, 0 lookalikes counted; compressed, encrypted and other unknown forms are not found, as `LIMITS.md` says. Results in `results/accuracy.md`. In random data, not in real memory |
 | Everything else in F1 to F45 | not yet implemented | Specified in `SPEC.md`. That includes teams, SDKs, CI integrations and other databases |
 
 No virtax bug has been confirmed. The bugs found in our own code are in `bugs/`.

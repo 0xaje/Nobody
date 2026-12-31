@@ -85,6 +85,8 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
 - **Production deleted:** the copy still ran, with its bug, 0 matches and none of production's memory layers.
 - **The signed file attacked:** any changed byte, an expired, revoked or other policy's file, or one signed for other memory,
   another disk or another configuration opens nothing.
+- **The checker measured:** 1,200 values in each of 10 readings, 0 missed, and 0 of as many lookalikes counted. What it cannot
+  read, such as compressed data, is [listed too](results/accuracy.md).
 - **A disk with one unreadable page:** inconclusive.
 
 Each has its test in [`tests/live`](tests/live).
