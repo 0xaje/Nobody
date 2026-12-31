@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The faster lab: one machine on Boxd, which costs credit while it is awake. Needs the boxd CLI, signed in.
+#   lab/boxd.sh make            makes the machine and installs virtax and the example shop in it
+#   lab/boxd.sh sync PROGRAMS   copies the repository there, and the folder with nobody-check, nobody-clean, nobody_wipe.ko
+#   lab/boxd.sh job [ARGS]      runs one whole job there
+#   lab/boxd.sh sleep           hibernates it: only its disk is paid for
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+name=${NOBODY_BOXD:-nobody-lab}
+on() { boxd machine exec "$name" -- "$@"; }
+sync() {
+    tar -C "$here" --exclude=target --exclude=.git --exclude=.nobody -cz . | on 'mkdir -p ~/nobody && tar -xz -C ~/nobody'
+    [ -z "${1:-}" ] || tar -C "$1" -cz nobody-check nobody-clean nobody_wipe.ko | on 'mkdir -p ~/bin && tar -xz -C ~/bin && chmod 755 ~/bin/nobody-*'
+}
+case "${1:-}" in
+make)
+    boxd machine new "$name" --vcpu 4 --memory 16G --auto-hibernate-timeout=3600
+    sync
+    on bash -s <"$here/lab/boxd-inside.sh"
+    ;;
+sync) sync "${2:?the folder with the programs}" ;;
+job)
+    shift
+    on ". ~/virtax.env; cd ~/nobody/engine; PYTHONUNBUFFERED=1 NOBODY_PROGRAMS=\$HOME/bin timeout 900 ~/venv/bin/python -m nobody make ../examples/shop/privacy.yaml $*" </dev/null
+    ;;
+sleep) boxd machine hibernate "$name" ;;
+*) sed -n '2,6p' "$0" >&2; exit 2 ;;
+esac

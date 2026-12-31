@@ -1,6 +1,6 @@
 """Whole jobs in which a real value is put back after cleaning. Each must end refused, by the check that should see it.
 
-Run where virtax runs, from the engine's folder:   python ../tests/live/planted.py POLICY [memory] [disk]
+Run where virtax runs, from the engine's folder:   PYTHONPATH=. python ../tests/live/planted.py POLICY [memory] [disk]
 """
 
 from __future__ import annotations
