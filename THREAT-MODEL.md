@@ -21,6 +21,9 @@
 | An old or withdrawn copy is used | The file has an end date, and `nobody revoke` stops it |
 | Nobody crashes | No signed file exists until the end, and nothing is released without one. The copy stays sealed. `nobody recover` removes it |
 | The list of real values leaks | It lives in the engine's memory, and goes into the copy only in a box sealed for the cleaner's one run. It is never written to a file, a log or the signed file |
+| Another web page or computer uses the API | It listens on 127.0.0.1 only, checks the `Host` header, and needs a token that is in no cookie. A caller can only name a policy that is already there, never send one |
+| One of several connected copies is not clean | None of the group is released |
+| Pausing connected machines for the capture leaves them paused | A process of its own resumes them, also when the job is killed |
 | A login of the copy opens the source | Each credential is tried both ways in throwaway forks |
 
 **Not protected against:** a dishonest operator, a stolen signing key, a fault in virtax or the kernel, and personal data that

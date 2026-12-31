@@ -39,6 +39,9 @@ operator's side                       virtax worker                         seal
 
 The order matters: what is released is the frozen thing that was checked, not something like it.
 
+`nobody together` does steps 1 and 2 for several machines at once, with one list, and the rest for each. Then it starts all the copies on
+one sealed network, to see that they find each other. `nobody serve` has an HTTP API and a web page that start these same commands.
+
 `nobody open` goes the other way: it judges the file, starts the copy sealed, reads its memory, disks and configuration
 again, and gives it out only if all digests are the signed ones.
 

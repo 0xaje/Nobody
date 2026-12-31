@@ -18,8 +18,12 @@ and forms below. It is not a promise that no personal data is left.
 
 **What it works with today**
 
-- One machine with Postgres in it. The example, listmonk 6.2.0 with Postgres 17 and 200 invented customers, is the only app
-  it was tried on.
+- Machines with Postgres in them, and Redis if there is one. The example, listmonk 6.2.0 with Postgres 17 and 200 invented
+  customers, is the only app it was tried on.
+- In Redis, emails and phones that no listed field has are found by their form. Names of people that only Redis has are not found.
+- Connected machines: two were tried, on one worker. Connections open between them are not kept.
+- The API has two tokens and no users. It is for one computer. Whoever may put files in its policies folder can run scripts in
+  copies.
 - virtax 0.1.29 with the patch in `patches/virtax`, on one worker, on x86-64. With normal virtax a separate copy is refused.
 - Values are replaced by others of the same length. A copy that keeps checksums over them would be refused or break, and
   the app's own checks have to show that.

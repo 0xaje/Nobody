@@ -114,3 +114,25 @@ memory, as a crash can come before an id is written down.
 
 With `detect`, every column of the database is searched, and keys inside JSON too. What is found must be listed as a field or a
 credential, or under `reviewed`, by a person. A warning would be passed over. It can miss some, and says so.
+
+## 17. Redis: names by its own commands, values in memory (31 December 2026)
+
+Redis finds a key by the hash of its name, so a name replaced in memory would never be found again. `nobody-clean redis rename`
+renames keys, fields and members with Redis's own commands, keeping values, scores and times to live. Values are then
+replaced in memory with everything else. Afterwards every name is looked up again and Redis writes its files anew.
+A cache can know customers whom the database has forgotten, so emails and phones that only Redis has are listed too.
+
+## 18. Connected machines: one moment, one list, all or none (31 December 2026)
+
+The machines are paused together for the capture. Before that a guardian, a process of its own, waits to resume them, should the
+program be killed. One list serves all, so a customer is the same invented person on each. Columns that share values are put in
+order together, and refused when their databases sort them differently. Each copy is cleaned and checked by itself, then all are
+started on one sealed network, where the policy's `together` check has to say `connected`. If one is not released, all that were
+are revoked. Connections that were open between the machines are not kept, as each copy is first alone on its network.
+
+## 19. The HTTP API runs the command (31 December 2026)
+
+`nobody serve` starts the same `nobody` command for every action, so there is no second engine, and a job survives the service.
+It listens on 127.0.0.1 only and checks the `Host` header, so that a web page elsewhere cannot reach it under another name.
+One can only name a policy that lies in the service's folder. Taking policies or scripts from a request would let whoever has the
+token run programs in copies of production. There is a second token that can only read.

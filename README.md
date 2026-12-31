@@ -95,8 +95,7 @@ Each has its test in [`tests/live`](tests/live).
 
 One example app, one database (Postgres, with or without Redis), one virtax worker, x86-64. Only listed values are looked for, in the forms named in
 [LIMITS.md](LIMITS.md), and not inside compressed or encrypted data. The signature shows that the result was not changed, not
-that the check was right. Much of [the plan](SPEC.md) is not built yet: other databases, teams and
-more. [STATUS.md](STATUS.md) has the true state of every part.
+that the check was right. Much of [the plan](SPEC.md) is not built yet: other databases, teams, SDKs and more. [STATUS.md](STATUS.md) has the true state of every part.
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT-MODEL.md](THREAT-MODEL.md), [SECURITY.md](SECURITY.md),
 [RECOVERY.md](RECOVERY.md).
