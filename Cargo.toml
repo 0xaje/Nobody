@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/check", "crates/clean", "crates/proof", "crates/sever"]
+members = ["crates/check", "crates/clean", "crates/proof", "crates/sever", "sdk/rust"]
 
 [profile.release]
 lto = "thin"
