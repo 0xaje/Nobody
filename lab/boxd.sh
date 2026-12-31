@@ -16,7 +16,8 @@ case "${1:-}" in
 make)
     boxd machine new "$name" --vcpu 4 --memory 16G --auto-hibernate-timeout=3600
     sync
-    on bash -s <"$here/lab/boxd-inside.sh"
+    # From a file: fed through standard input, the rest of it was swallowed by the installer's ssh, and it "succeeded".
+    on 'bash ~/nobody/lab/boxd-inside.sh && test -s ~/shop.id' </dev/null
     ;;
 sync) sync "${2:?the folder with the programs}" ;;
 job)

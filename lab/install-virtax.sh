@@ -2,7 +2,7 @@
 # Installs one pinned virtax release on this disposable host, as a single node. Run it on the host itself, as a user
 # with passwordless sudo.   lab/install-virtax.sh [VERSION] [POOL_SIZE]
 set -euo pipefail
-version=${1:-0.1.27}
+version=${1:-0.1.29}
 pool=${2:-40GiB}
 base=https://github.com/boxd-sh/virtax/releases/download/v$version
 # The worker's kernel module is built here, for the kernel that runs. A boxd machine comes without the headers for it.

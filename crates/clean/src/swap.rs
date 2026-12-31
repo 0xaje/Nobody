@@ -157,6 +157,43 @@ pub fn zero(bytes: &mut [u8]) {
 const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// The forms of a value, always in the same order, so that those of two values pair up.
+/// What the kernel module replaces: every form of every pair, longest first, each as its length, the real bytes and the
+/// new ones, all but the lengths inverted, with a zero after the last. A form longer than a length can say is left out:
+/// where it does occur, the outside check finds it.
+pub fn for_module(pairs: &[Pair]) -> Result<Vec<u8>, String> {
+    let mut all: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for pair in pairs {
+        if pair.from.is_empty() || pair.from.len() > 255 || pair.from.len() != pair.to.len() {
+            return Err("a value is empty, longer than 255 bytes, or not as long as its replacement".into());
+        }
+        // The value itself first: a short one has to be there too.
+        let from = std::iter::once(pair.from.clone()).chain(forms(&pair.from));
+        let to = std::iter::once(pair.to.clone()).chain(forms(&pair.to));
+        for (number, (from, to)) in from.zip(to).enumerate() {
+            let fits = number == 0 || (SHORTEST..=255).contains(&from.len()) && from.len() == to.len();
+            if fits && from != to && seen.insert(from.clone()) {
+                all.push((from, to));
+            }
+        }
+    }
+    all.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+    // As large as it will be: a list that grows leaves pieces of itself behind.
+    let size = all.iter().map(|(from, _)| 1 + 2 * from.len()).sum::<usize>() + 1;
+    let mut out = Vec::with_capacity(size);
+    for (from, to) in &mut all {
+        out.push(from.len() as u8);
+        out.extend(from.iter().chain(to.iter()).map(|b| !b));
+        zero(from);
+        zero(to);
+    }
+    out.push(0);
+    for mut from in seen {
+        zero(&mut from);
+    }
+    Ok(out)
+}
+
 fn forms(value: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     for text in [value.to_vec(), value.to_ascii_lowercase(), value.to_ascii_uppercase()] {
@@ -261,6 +298,30 @@ mod tests {
         let mut bytes = b"x$2a$ab/cd.efx %242a%24ab%2Fcd.ef".to_vec();
         assert_eq!(swaps.apply(&mut bytes, |_, _| {}), 1);
         assert_eq!(bytes, b"x$2a$abcd/.//x %242a%24ab%2Fcd.ef");
+    }
+
+    #[test]
+    fn the_module_is_given_the_encoded_forms_too() {
+        let pair = Pair { from: b"9f2c41d07be3".to_vec(), to: b"17aa0c5e88d2".to_vec() };
+        let list = for_module(&[pair]).unwrap();
+        assert_eq!(list.len(), list.capacity());
+        let (mut at, mut entries) = (0, Vec::new());
+        while list[at] != 0 {
+            let length = usize::from(list[at]);
+            let plain: Vec<u8> = list[at + 1..at + 1 + 2 * length].iter().map(|b| !b).collect();
+            entries.push((plain[..length].to_vec(), plain[length..].to_vec()));
+            at += 1 + 2 * length;
+        }
+        assert_eq!(at + 1, list.len());
+        assert!(entries.windows(2).all(|two| two[0].0.len() >= two[1].0.len()));
+        // As curl sends "shop:9f2c41d07be3": five bytes come before the value.
+        let header = base64(b"shop:9f2c41d07be3", 0);
+        let new = base64(b"shop:17aa0c5e88d2", 0);
+        let within = |(from, to): &&(Vec<u8>, Vec<u8>)| {
+            header.windows(from.len()).position(|w| w == &from[..]).is_some_and(|at| new[at..].starts_with(to))
+        };
+        assert_eq!(entries.iter().filter(within).count(), 1);
+        assert!(entries.contains(&(b"9f2c41d07be3".to_vec(), b"17aa0c5e88d2".to_vec())));
     }
 
     #[test]

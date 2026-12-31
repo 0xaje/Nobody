@@ -7,9 +7,9 @@ Last updated 31 December 2026.
 
 | Group | Status | What is true today |
 | --- | --- | --- |
-| Development host | experimental | virtax 0.1.27, single node: on a Boxd machine (4 processors, 16 GiB, kernel 6.18.0-boxd7), and in a disposable VM under WSL2 on a laptop |
+| Development host | experimental | virtax 0.1.29 on Boxd and 0.1.27 on the laptop, single node: on a Boxd machine (4 processors, 16 GiB, kernel 6.18.0-boxd7), and in a disposable VM under WSL2 on a laptop |
 | Example shop | working | listmonk 6.2.0 and Postgres 17 with 200 invented customers, and the real bug triggered |
-| Whole pipeline, `python -m nobody make` | experimental | **First verified copy on 31 December** (job-1ed69bbf97, on Boxd, 67 s): memory and disk read whole, 0 matches, app healthy, bug present. 4 of 4 such jobs verified. With a real value put back after cleaning, in memory or on disk, both jobs were refused (`tests/live/planted.py`). One example app, one database |
+| Whole pipeline, `python -m nobody make` | experimental | **First verified copy on 31 December** (job-1ed69bbf97, on Boxd, 67 s): memory and disk read whole, 0 matches, app healthy, bug present. 4 of 4 such jobs verified. With a real value put back after cleaning, in memory or on disk, both jobs were refused (`tests/live/planted.py`). On virtax 0.1.29 two of the first three jobs were refused, for real leftovers: a secret inside a base64 sign-in header, and a page of virtax's agent that moved after the map was made. Since both fixes: 7 of 7 cleanings with 0 matches in memory, 3 of 3 whole jobs verified, both planted values refused. One example app, one database |
 | Sealing | experimental | In the copy, attempts to reach the internet, a name and the source's database all fail, while the same attempt inside works |
 | Cleaning a live copy | experimental | listmonk and Postgres stay the same processes with the same open transaction. 200 customers, healthy, `amcheck` passes on 11 indexes. About 30 s on Boxd, 90 to 230 s on the laptop |
 | F8 memory inspection from outside | experimental | 2 GiB in 7 to 20 s, 0 pages unread. In the last whole job: clean, 0 matches |

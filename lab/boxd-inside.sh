@@ -25,8 +25,8 @@ sudo systemctl enable --now nobody-ssh.service
 sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
 sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
-bash ~/nobody/lab/install-virtax.sh 0.1.27 40GiB
+bash ~/nobody/lab/install-virtax.sh 0.1.29 40GiB
 uv venv -q --python 3.12 ~/venv
-uv pip install -q --python ~/venv/bin/python virtax==0.1.27 pynacl pyyaml bcrypt pytest
+uv pip install -q --python ~/venv/bin/python virtax==0.1.29 pynacl pyyaml bcrypt pytest
 . ~/virtax.env
 bash ~/nobody/examples/shop/up.sh | tail -1 >~/shop.id

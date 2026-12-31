@@ -440,21 +440,6 @@ fn scrub() -> Result<String, String> {
         "free_stretches": stretches, "free_bytes_looked_at": looked}).to_string())
 }
 
-/// What the module reads: for each pair its length and both texts, their bytes inverted.
-fn inverted(pairs: &[Pair]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    for pair in pairs {
-        let length = u8::try_from(pair.from.len()).map_err(|_| "a value is longer than 255 bytes")?;
-        if length == 0 || pair.from.len() != pair.to.len() {
-            return Err("a value and its replacement are not equally long".into());
-        }
-        out.push(length);
-        out.extend(pair.from.iter().chain(&pair.to).map(|b| !b));
-    }
-    out.push(0);
-    Ok(out)
-}
-
 /// Has the file system give back the blocks it has set aside for files to come, which neither a trim nor its map of free
 /// space shows: asked for more than there is, ext4 lets go of them all. The file has no name, so none can be left over.
 fn give_back() -> Result<(), String> {
@@ -507,8 +492,7 @@ fn wipe(args: &[String]) -> Result<String, String> {
     let mut size = 0;
     if replaces {
         let mut pairs = read_pairs()?;
-        pairs.sort_by_key(|p| std::cmp::Reverse(p.from.len()));
-        let mut text = inverted(&pairs)?;
+        let mut text = swap::for_module(&pairs)?;
         for pair in &mut pairs {
             zero(&mut pair.from);
             zero(&mut pair.to);

@@ -15,8 +15,9 @@
  * machine's variables, are out of its sight. Longer values come first in the file, as one can begin with another. Each entry is a length, the real
  * value and one as long to put in its place. All bytes but the lengths are inverted, so that neither the file nor this
  * module's copy of it is a place where the value stands. A value can also lie across two pages that only a process sees
- * side by side: those are looked for first, by the processes' own addresses. What is left at the end of a page after that
- * is the beginning of a value whose end is gone, and is replaced as far as it goes.
+ * side by side, or in a page that a process was given after the map was made: those are looked for first, by the
+ * processes' own addresses. What is left at the end of a page after that is the beginning of a value whose end is gone,
+ * and is replaced as far as it goes.
  *
  * Loading it does the work and always "fails" with -ECANCELED, so that it never stays in the copy. How it went is in the
  * kernel's log. The outside check that follows judges the result, not this module.
@@ -180,16 +181,47 @@ static bool is_inverted(const u8 *at, const u8 *inverted, size_t length)
 	return true;
 }
 
-/* One bit for each hash of a value's first four bytes: nearly every place is passed over here. */
-static DECLARE_BITMAP(starts, 1 << 16);
+/*
+ * The entries by a hash of their first four bytes, in the order of the file: every form of every value is in it, so looking
+ * through all of them at each place takes minutes. Places are counted from one, and zero ends a chain.
+ */
+#define START_BITS 16
+static struct link {
+	u32 entry, next;
+} *links;
+static u32 starts[1 << START_BITS];
 
-static void learn_starts(void)
+static u32 start_of(u32 bytes)
 {
-	size_t entry;
+	return hash_32(bytes, START_BITS);
+}
 
+static int learn_starts(void)
+{
+	size_t entry, count = 0;
+	u32 *start;
+
+	for (entry = 0; entry < pairs_size && pairs[entry]; entry += 1 + 2 * pairs[entry]) {
+		if (entry + 1 + 2 * pairs[entry] > pairs_size)
+			return -EINVAL;
+		count++;
+	}
+	links = vmalloc_array(count + 1, sizeof(*links));
+	if (!links)
+		return -ENOMEM;
+	count = 0;
 	for (entry = 0; entry < pairs_size && pairs[entry]; entry += 1 + 2 * pairs[entry])
-		if (pairs[entry] >= 4 && entry + 5 <= pairs_size)
-			__set_bit(hash_32(~get_unaligned((u32 *)(pairs + entry + 1)), 16), starts);
+		links[++count].entry = entry;
+	/* From the last to the first, as each is put before those already in its chain. */
+	for (; count; count--) {
+		entry = links[count].entry;
+		if (pairs[entry] < 4)
+			continue;
+		start = &starts[start_of(~get_unaligned((u32 *)(pairs + entry + 1)))];
+		links[count].next = *start;
+		*start = count;
+	}
+	return 0;
 }
 
 /* Shorter beginnings of a value can be other text. */
@@ -197,21 +229,20 @@ static void learn_starts(void)
 
 static void replace_at(u8 *at, size_t room, bool to_page_end)
 {
-	size_t entry, i;
+	size_t i;
+	u32 link;
 
-	for (entry = 0; entry < pairs_size && pairs[entry]; entry += 1 + 2 * pairs[entry]) {
-		const size_t length = pairs[entry];
-		const u8 *real = pairs + entry + 1;
+	for (link = starts[start_of(get_unaligned((u32 *)at))]; link; link = links[link].next) {
+		const size_t length = pairs[links[link].entry];
+		const u8 *real = pairs + links[link].entry + 1;
 
-		if (entry + 1 + 2 * length > pairs_size)
-			return;
 		if (to_page_end && length > room && room >= TELLING && is_inverted(at, real, room)) {
 			for (i = 0; i < room; i++)
 				at[i] = ~real[length + i];
 			cut++;
 			return;
 		}
-		if (length < 4 || length > room || !is_inverted(at, real, length))
+		if (length > room || !is_inverted(at, real, length))
 			continue;
 		for (i = 0; i < length; i++)
 			at[i] = ~real[length + i];
@@ -228,7 +259,7 @@ static void replace_in(struct page *page, bool with_next)
 	size_t place;
 
 	for (place = 0; place < PAGE_SIZE && place + 4 <= room; place++)
-		if (test_bit(hash_32(get_unaligned((u32 *)(at + place)), 16), starts))
+		if (starts[start_of(get_unaligned((u32 *)(at + place)))])
 			replace_at(at + place, room - place, !with_next);
 }
 
@@ -247,7 +278,7 @@ static void replace_between(struct page *first, struct page *second)
 	memcpy(both + SIDE, begin, SIDE);
 	memcpy(was, both, sizeof(both));
 	for (place = 0; place < SIDE; place++)
-		if (test_bit(hash_32(get_unaligned((u32 *)(both + place)), 16), starts))
+		if (starts[start_of(get_unaligned((u32 *)(both + place)))])
 			replace_at(both + place, sizeof(both) - place, false);
 	/* Only what changed is written, as the process may be writing beside it. */
 	for (place = 0; replaced != before && place < SIDE; place++) {
@@ -261,12 +292,17 @@ static void replace_between(struct page *first, struct page *second)
 	memzero_explicit(was, sizeof(was));
 }
 
-/* The page a process has at this address, or none: a page that is not there is not made. */
+/* The process's own page at this address, or none: a page that is not there is not made, and a file's is not its own. */
 static struct page *page_there(struct mm_struct *mm, unsigned long at)
 {
 	struct page *page;
 
-	return get_user_pages_remote(mm, at, 1, FOLL_NOFAULT | FOLL_FORCE, &page, NULL) == 1 ? page : NULL;
+	if (get_user_pages_remote(mm, at, 1, FOLL_NOFAULT | FOLL_FORCE, &page, NULL) != 1)
+		return NULL;
+	if (PageAnon(page))
+		return page;
+	put_page(page);
+	return NULL;
 }
 
 static void in_process(struct mm_struct *mm)
@@ -279,20 +315,28 @@ static void in_process(struct mm_struct *mm)
 		struct page *last = NULL, *page;
 		unsigned long at;
 
-		/* Files, and memory that processes share, the cleaner has seen as a whole. */
-		if (vma->vm_file || vma->vm_flags & (VM_SHARED | VM_IO | VM_PFNMAP | VM_MIXEDMAP))
+		/* Memory that processes share the cleaner has seen as a whole. */
+		if (vma->vm_flags & (VM_SHARED | VM_IO | VM_PFNMAP | VM_MIXEDMAP))
 			continue;
 		for (at = vma->vm_start; at < vma->vm_end; at += PAGE_SIZE) {
 			page = page_there(mm, at);
 			if (last && page)
 				replace_between(last, page);
-			if (last)
+			/*
+			 * Whether it is marked or not: when a process starts another, a page of its own can move to a place that
+			 * held nothing when the map was made, and only the page it left is marked.
+			 */
+			if (last) {
+				replace_in(last, false);
 				put_page(last);
+			}
 			last = page;
 			cond_resched();
 		}
-		if (last)
+		if (last) {
+			replace_in(last, false);
 			put_page(last);
+		}
 	}
 	mmap_read_unlock(mm);
 }
@@ -482,7 +526,7 @@ static int __init nobody_wipe_init(void)
 
 	if (swaps) {
 		void *text = NULL;
-		ssize_t size = kernel_read_file_from_path(swaps, 0, &text, SZ_1M, NULL, READING_UNKNOWN);
+		ssize_t size = kernel_read_file_from_path(swaps, 0, &text, SZ_8M, NULL, READING_UNKNOWN);
 
 		if (size < 0) {
 			vfree(read);
@@ -490,7 +534,13 @@ static int __init nobody_wipe_init(void)
 		}
 		pairs = text;
 		pairs_size = size;
-		learn_starts();
+		size = learn_starts();
+		if (size) {
+			memzero_explicit(pairs, pairs_size);
+			vfree(pairs);
+			vfree(read);
+			return size;
+		}
 	}
 	for_each_online_cpu(cpu)
 		work_on_cpu(cpu, own_blocks, NULL);
@@ -527,6 +577,7 @@ static int __init nobody_wipe_init(void)
 	if (pairs)
 		memzero_explicit(pairs, pairs_size);
 	vfree(pairs);
+	vfree(links);
 	pr_info("nobody_wipe: marked=%lu cleared=%lu kept_back=%lu buffers=%lu buffers_left=%lu blocks=%lu replaced=%lu across=%lu cut=%lu ms=%lld\n",
 		seen, cleared, kept_back, buffers, buffers_left, blocks, replaced, across, cut, ktime_ms_delta(ktime_get(), began));
 	return -ECANCELED;

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Turns a running virtax machine into a separate working copy that keeps the bug and holds no listed customer value"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-dependencies = ["virtax==0.1.27", "pyyaml>=6", "pynacl>=1.5", "bcrypt>=4"]
+dependencies = ["virtax==0.1.29", "pyyaml>=6", "pynacl>=1.5", "bcrypt>=4"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
