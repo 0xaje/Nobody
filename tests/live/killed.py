@@ -29,6 +29,8 @@ STAGES = (
     "start apart", "check the record", "check memory", "check disks", "test the bug", "take the artifact's digests",
     "look at the source again", "clearing up",
 )  # fmt: skip
+# Over in less time than the wait before the others are killed.
+QUICK = ("check the record", "look at the source again")
 # Without the random word that pg_dump puts around its output.
 DUMP = "pg_dump -U {user} {name} | grep -v -e '^.restrict' -e '^.unrestrict' | sha256sum"
 
@@ -116,11 +118,22 @@ def main(client: virtax.Client, path: Path, stages: list[str]) -> bool:
             def now(told: dict, stage: str = stage) -> bool:
                 at = told["stages"][-1:]
                 there = bool(at) and at[0]["stage"] == stage and at[0]["state"] == "running"
-                # Somewhere inside it, and not at its very start. The look at the source takes less than that.
-                time.sleep(0.3 if there and stage != "look at the source again" else 0)
+                # Somewhere inside it, and not at its very start.
+                time.sleep(0.3 if there and stage not in QUICK else 0)
                 return there
 
-            hit = kill(make, jobs, now)
+            # A stage can be over before the kill comes. That job then did what it should, and says nothing about being killed:
+            # what it gave out is removed, and the stage is tried again.
+            for _ in range(4):
+                if hit := kill(make, jobs, now):
+                    break
+                print(f"       {stage}: over before the kill, once more", flush=True)
+                for file in jobs.glob("job-*.json"):
+                    for keep in json.loads(file.read_text()).get("keeps", [])[:1]:
+                        client.point.remove(keep)
+                    file.unlink()
+                for file in jobs.glob("*.proof"):
+                    file.unlink()
             judge(stage, hit and not list(jobs.glob("*.proof")), jobs, nobody, set(), 0)
             continue
 

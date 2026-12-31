@@ -136,3 +136,12 @@ are revoked. Connections that were open between the machines are not kept, as ea
 It listens on 127.0.0.1 only and checks the `Host` header, so that a web page elsewhere cannot reach it under another name.
 One can only name a policy that lies in the service's folder. Taking policies or scripts from a request would let whoever has the
 token run programs in copies of production. There is a second token that can only read.
+
+## 20. SQLite: the cleaner brings its own (31 December 2026)
+
+An app opens a SQLite file itself, so there is no server to ask, and images seldom have the `sqlite3` command. `nobody-clean` has
+SQLite in it and opens the file beside the app, with the same locks. Values are replaced in place, as with Postgres (decision on
+that above), as an open file cannot be exchanged under a running app. The log has a checksum for each page, so it is emptied before
+the replacing and again after. Deleted rows stay in the log and in free pages, where no query shows them: `nobody-clean sqlite old`
+reads those pages by the file format. A piece of a row whose ends cannot be told stops the job. At the end SQLite compares every
+index with its table, and every listed column is read once more.

@@ -73,6 +73,8 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
 
 - **Ten runs in a row, each listed however it ended:** [results/](results/README.md). 13,259 to 14,147 matches in memory before,
   0 after, in 2 GiB of memory and 10 GiB of disk read whole. Reading memory from the host goes at 2.25 GiB a second.
+- **An app with SQLite:** [verified](results/sqlite.proof), with five deleted customers, who were only in old pages of its log, found and
+  replaced as well. The example, a [small help desk](examples/desk/inside/desk.py), and its bug are ours.
 - **With Redis beside Postgres:** [verified too](results/redis.proof), with customers that are only in Redis found and replaced, and
   all 207 keys looked up again.
 - **Listmonk's own public fix, tried in the copy** ([test](tests/live/fix.py)): the bug is there; after a restart it is gone, so it is
@@ -93,7 +95,7 @@ Each has its test in [`tests/live`](tests/live).
 
 ## Limits
 
-One example app, one database (Postgres, with or without Redis), one virtax worker, x86-64. Only listed values are looked for, in the forms named in
+One real example app, with Postgres and with or without Redis, one small one of our own with SQLite, one virtax worker, x86-64. Only listed values are looked for, in the forms named in
 [LIMITS.md](LIMITS.md), and not inside compressed or encrypted data. The signature shows that the result was not changed, not
 that the check was right. Much of [the plan](SPEC.md) is not built yet: other databases, teams, SDKs and more. [STATUS.md](STATUS.md) has the true state of every part.
 

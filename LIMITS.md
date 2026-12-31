@@ -19,7 +19,10 @@ and forms below. It is not a promise that no personal data is left.
 **What it works with today**
 
 - Machines with Postgres in them, and Redis if there is one. The example, listmonk 6.2.0 with Postgres 17 and 200 invented
-  customers, is the only app it was tried on.
+  customers, is the only real app it was tried on.
+- SQLite: one file, in UTF-8. Refused: tables WITHOUT ROWID, rows longer than a page in a listed table, virtual tables such as
+  full-text indexes, page checksums and encryption, an open transaction. Names of deleted people are found while their table still
+  has the page they were on; their emails and phones wherever they are in the file or its log. Tried on a small app of our own.
 - In Redis, emails and phones that no listed field has are found by their form. Names of people that only Redis has are not found.
 - Connected machines: two were tried, on one worker. Connections open between them are not kept.
 - The API has two tokens and no users. It is for one computer. Whoever may put files in its policies folder can run scripts in
