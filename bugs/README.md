@@ -13,7 +13,7 @@ Every bug found while building Nobody, in Nobody or elsewhere. None of these rep
 | [007](007-stopped-through-the-api-not-cleared.md) | A job stopped through the HTTP API was not cleared up | Nobody | solved | |
 | [008](008-kill-test-missed-a-short-stage.md) | The kill test missed a stage that is over in 0.04 seconds, and counted that against every later one | Nobody | solved | |
 | [009](009-expired-copy-ended-as-refused.md) | Opening an expired copy ended with 1, where our own description says 3 | Nobody | solved | |
-| [010](010-two-jobs-at-once.md) | A job cut off another one that ran at the same time | Nobody | fixed, being repeated | |
+| [010](010-two-jobs-at-once.md) | A job cut off another one that ran at the same time | Nobody | solved | |
 
 No bug in virtax has been confirmed. One thing was seen and could not be repeated: on 30 December, clocks of forked machines
 stood still on a host whose own clock was `kvm-clock`. On 31 December, with virtax 0.1.29, 4 of 4 forks' clocks ran there.

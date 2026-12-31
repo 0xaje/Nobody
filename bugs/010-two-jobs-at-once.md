@@ -19,4 +19,4 @@
 
 **Test that proves it is solved:** `tests/unit/test_turn.py`, and `planted.py` for both again, started at the same time.
 
-**Status:** fixed; being repeated
+**Status:** solved
