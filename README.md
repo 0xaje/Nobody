@@ -26,7 +26,8 @@ On an empty Ubuntu 24.04 server (x86-64, KVM, kernel 6.17 or later, 16 GiB of me
     lab/server.sh
 
 That installs virtax 0.1.29, builds it with our small patch, builds Nobody, starts an example shop with 200 invented customers
-and the real bug, and makes a copy. Most of the time goes to building virtax. After that, the one command is:
+and the real bug, and makes a copy. It took 22 minutes [on an empty GitHub machine](https://github.com/0xaje/Nobody/actions/runs/52982989241),
+16 of them building virtax. After that, the one command is:
 
     nobody make shop-prod --policy examples/shop/privacy.yaml --bug examples/shop/checks/bug.sh
 

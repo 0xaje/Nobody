@@ -34,10 +34,10 @@ virtax() {
 }
 
 programs() {
-    sudo apt-get install -y -qq build-essential musl-tools >/dev/null
+    sudo apt-get install -y -qq build-essential musl-tools redis-server >/dev/null
     command -v cargo >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
     rustup target add x86_64-unknown-linux-musl
-    (cd "$here" && CARGO_TARGET_DIR=$here/target bash lab/build.sh)
+    (cd "$here" && NOBODY_NEEDS_REDIS=1 CARGO_TARGET_DIR=$here/target bash lab/build.sh)
     mkdir -p "$bin"
     install -m 755 "$here"/target/x86_64-unknown-linux-musl/release/nobody-{check,clean,proof,sever} "$bin/"
 }

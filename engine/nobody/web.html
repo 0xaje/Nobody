@@ -24,7 +24,7 @@ section{padding:28px;min-width:0}.does{display:flex;gap:10px;flex-wrap:wrap;marg
 table{border-collapse:collapse;width:100%;max-width:640px}td{padding:7px 14px 7px 0;border-bottom:1px solid var(--line)}td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 tr.running td{font-weight:600}iframe{width:100%;height:80vh;border:1px solid var(--line);border-radius:6px;margin-top:20px;background:var(--card)}
 #said{padding:12px 28px;border-bottom:1px solid var(--line)}#said:empty{display:none}
-@media(max-width:760px){.two{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line)}}
+@media(max-width:760px){.two{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line);max-height:38vh;overflow:auto}}
 </style>
 </head>
 <body>
@@ -56,7 +56,7 @@ async function ask(method, path, body, more) {
 const json = async (...a) => (await ask(...a)).json();
 function enter() { sessionStorage.removeItem("token"); token = ""; $("enter").hidden = false; $("work").hidden = true; $("make").hidden = true; }
 const WORDS = { verified: "Verified: this copy may be used", refused: "Refused: nothing was released", inconclusive: "Inconclusive: nothing was released", interrupted: "Interrupted: nothing was released", running: "Working on it" };
-const word = j => j.removed ? "Removed: " + j.removed : j.what && j.what !== "make" ? j.what + ": " + j.result : j.result === "verified" && !j.released ? "Not released" : WORDS[j.result] || j.result;
+const word = j => j.removed ? "Removed: " + j.removed : j.what && j.what !== "make" ? ({ opened: "Opened", closed: "Closed and removed", looked: "Finished", running: "Working on it" }[j.result] || "Not opened: " + j.result) : j.result === "verified" && !j.released ? "Not released" : WORDS[j.result] || j.result;
 const kind = j => j.result === "verified" && j.released && !j.removed ? "good" : ["refused", "inconclusive", "interrupted"].includes(j.result) ? "bad" : "soft";
 
 async function list() {
@@ -68,7 +68,7 @@ async function list() {
     const held = document.activeElement && document.activeElement.dataset.job;
     $("jobs").replaceChildren(...jobs.map(j => {
       const b = el("button"); b.dataset.job = j.job; b.setAttribute("aria-current", j.job === chosen);
-      b.append(el("span", j.source || j.what), el("span", word(j).split(":")[0], kind(j)), el("span", j.job + ", " + new Date(j.began).toLocaleString(), "soft mono"));
+      b.append(el("span", j.source || (j.what === "open" ? "Opening a copy" : j.what)), el("span", word(j).split(":")[0], kind(j)), el("span", j.job + ", " + new Date(j.began).toLocaleString(), "soft mono"));
       b.onclick = () => { chosen = j.job; shown = ""; tick(); };
       const li = el("li"); li.append(b); return li;
     }));
