@@ -216,8 +216,14 @@ class Job:
         # The map is made after the replacing, so that a page freed later can only hold what was already replaced.
         copy.put("/run/nobody-wipe.ko", self.wiper.read_bytes())
         wipe = ["/run/nobody-clean", "wipe", "/run/nobody-wipe.ko", "/run/nobody-pages"]
-        copy.put("/run/nobody-pages", self.checker.occupied(copy.machine))
-        wiped = [json.loads(copy.sealed("clearing freed memory", [*wipe, "replace"], listed.for_cleaner(), seconds=120))]
+        # Starting a command makes virtax's agent use pages that are not on the map, and the first time it still copies the
+        # old variables into them. So there are rounds, each with a new map, until one finds nothing to replace.
+        wiped = []
+        for _ in range(5):
+            copy.put("/run/nobody-pages", self.checker.occupied(copy.machine))
+            wiped.append(json.loads(copy.sealed("clearing freed memory", [*wipe, "replace"], listed.for_cleaner(), seconds=120)))
+            if not wiped[-1]["replaced"] and not wiped[-1]["cut"]:
+                break
         # Once more without the list, as the cleaner that was given it has left traces of its own.
         copy.put("/run/nobody-pages", self.checker.occupied(copy.machine))
         wiped.append(json.loads(copy.must("clearing the cleaner's traces", wipe, seconds=120)))

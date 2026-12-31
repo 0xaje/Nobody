@@ -14,7 +14,9 @@
  * see, but messages the kernel still holds, and virtax's own agent, which runs outside the container and keeps the
  * machine's variables, are out of its sight. Longer values come first in the file, as one can begin with another. Each entry is a length, the real
  * value and one as long to put in its place. All bytes but the lengths are inverted, so that neither the file nor this
- * module's copy of it is a place where the value stands.
+ * module's copy of it is a place where the value stands. A value can also lie across two pages that only a process sees
+ * side by side: those are looked for first, by the processes' own addresses. What is left at the end of a page after that
+ * is the beginning of a value whose end is gone, and is replaced as far as it goes.
  *
  * Loading it does the work and always "fails" with -ECANCELED, so that it never stays in the copy. How it went is in the
  * kernel's log. The outside check that follows judges the result, not this module.
@@ -30,6 +32,7 @@
 #include <linux/module.h>
 #include <linux/net.h>
 #include <linux/sched.h>
+#include <linux/sched/mm.h>
 #include <linux/sched/signal.h>
 #include <linux/skbuff.h>
 #include <linux/string.h>
@@ -49,7 +52,7 @@ MODULE_PARM_DESC(swaps, "a file of values to replace, inverted");
 
 static u8 *pairs;
 static size_t pairs_size;
-static unsigned long replaced, blocks;
+static unsigned long replaced, across, cut, blocks;
 static unsigned long *bits;
 static unsigned long frames, kept_back, buffers, buffers_left;
 
@@ -189,7 +192,10 @@ static void learn_starts(void)
 			__set_bit(hash_32(~get_unaligned((u32 *)(pairs + entry + 1)), 16), starts);
 }
 
-static void replace_at(u8 *at, size_t room)
+/* Shorter beginnings of a value can be other text. */
+#define TELLING 12
+
+static void replace_at(u8 *at, size_t room, bool to_page_end)
 {
 	size_t entry, i;
 
@@ -199,6 +205,12 @@ static void replace_at(u8 *at, size_t room)
 
 		if (entry + 1 + 2 * length > pairs_size)
 			return;
+		if (to_page_end && length > room && room >= TELLING && is_inverted(at, real, room)) {
+			for (i = 0; i < room; i++)
+				at[i] = ~real[length + i];
+			cut++;
+			return;
+		}
 		if (length < 4 || length > room || !is_inverted(at, real, length))
 			continue;
 		for (i = 0; i < length; i++)
@@ -217,7 +229,98 @@ static void replace_in(struct page *page, bool with_next)
 
 	for (place = 0; place < PAGE_SIZE && place + 4 <= room; place++)
 		if (test_bit(hash_32(get_unaligned((u32 *)(at + place)), 16), starts))
-			replace_at(at + place, room - place);
+			replace_at(at + place, room - place, !with_next);
+}
+
+/* No value is longer than its length, one byte, can say. */
+#define SIDE 254
+
+/* Replaces the values that begin in the one page and end in the other. */
+static void replace_between(struct page *first, struct page *second)
+{
+	static u8 both[2 * SIDE], was[2 * SIDE];
+	u8 *end = (u8 *)page_address(first) + PAGE_SIZE - SIDE, *begin = page_address(second);
+	const unsigned long before = replaced;
+	size_t place;
+
+	memcpy(both, end, SIDE);
+	memcpy(both + SIDE, begin, SIDE);
+	memcpy(was, both, sizeof(both));
+	for (place = 0; place < SIDE; place++)
+		if (test_bit(hash_32(get_unaligned((u32 *)(both + place)), 16), starts))
+			replace_at(both + place, sizeof(both) - place, false);
+	/* Only what changed is written, as the process may be writing beside it. */
+	for (place = 0; replaced != before && place < SIDE; place++) {
+		if (both[place] != was[place])
+			end[place] = both[place];
+		if (both[SIDE + place] != was[SIDE + place])
+			begin[place] = both[SIDE + place];
+	}
+	across += replaced - before;
+	memzero_explicit(both, sizeof(both));
+	memzero_explicit(was, sizeof(was));
+}
+
+/* The page a process has at this address, or none: a page that is not there is not made. */
+static struct page *page_there(struct mm_struct *mm, unsigned long at)
+{
+	struct page *page;
+
+	return get_user_pages_remote(mm, at, 1, FOLL_NOFAULT | FOLL_FORCE, &page, NULL) == 1 ? page : NULL;
+}
+
+static void in_process(struct mm_struct *mm)
+{
+	struct vm_area_struct *vma;
+
+	mmap_read_lock(mm);
+	VMA_ITERATOR(vmas, mm, 0);
+	for_each_vma(vmas, vma) {
+		struct page *last = NULL, *page;
+		unsigned long at;
+
+		/* Files, and memory that processes share, the cleaner has seen as a whole. */
+		if (vma->vm_file || vma->vm_flags & (VM_SHARED | VM_IO | VM_PFNMAP | VM_MIXEDMAP))
+			continue;
+		for (at = vma->vm_start; at < vma->vm_end; at += PAGE_SIZE) {
+			page = page_there(mm, at);
+			if (last && page)
+				replace_between(last, page);
+			if (last)
+				put_page(last);
+			last = page;
+			cond_resched();
+		}
+		if (last)
+			put_page(last);
+	}
+	mmap_read_unlock(mm);
+}
+
+static void in_processes(void)
+{
+	struct task_struct *task, *next;
+	struct mm_struct *mm;
+
+	rcu_read_lock();
+	task = &init_task;
+	get_task_struct(task);
+	do {
+		rcu_read_unlock();
+		mm = get_task_mm(task);
+		if (mm) {
+			in_process(mm);
+			mmput(mm);
+		}
+		rcu_read_lock();
+		/* One that ended meanwhile has no next: the round that follows this one finds the rest. */
+		next = pid_alive(task) ? next_task(task) : &init_task;
+		get_task_struct(next);
+		put_task_struct(task);
+		task = next;
+	} while (task != &init_task);
+	put_task_struct(task);
+	rcu_read_unlock();
 }
 
 /* Whether the page lies in a block of the allocator's free lists. Its zone's lock is held. */
@@ -395,6 +498,9 @@ static int __init nobody_wipe_init(void)
 	for_each_online_cpu(cpu)
 		work_on_cpu(cpu, own_pages, NULL);
 
+	if (pairs)
+		in_processes();
+
 	for_each_set_bit(pfn, bits, frames) {
 		struct page *page;
 		struct zone *zone;
@@ -421,8 +527,8 @@ static int __init nobody_wipe_init(void)
 	if (pairs)
 		memzero_explicit(pairs, pairs_size);
 	vfree(pairs);
-	pr_info("nobody_wipe: marked=%lu cleared=%lu kept_back=%lu buffers=%lu buffers_left=%lu blocks=%lu replaced=%lu ms=%lld\n",
-		seen, cleared, kept_back, buffers, buffers_left, blocks, replaced, ktime_ms_delta(ktime_get(), began));
+	pr_info("nobody_wipe: marked=%lu cleared=%lu kept_back=%lu buffers=%lu buffers_left=%lu blocks=%lu replaced=%lu across=%lu cut=%lu ms=%lld\n",
+		seen, cleared, kept_back, buffers, buffers_left, blocks, replaced, across, cut, ktime_ms_delta(ktime_get(), began));
 	return -ECANCELED;
 }
 

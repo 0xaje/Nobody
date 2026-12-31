@@ -5,6 +5,8 @@ set -euo pipefail
 version=${1:-0.1.27}
 pool=${2:-40GiB}
 base=https://github.com/boxd-sh/virtax/releases/download/v$version
+# The worker's kernel module is built here, for the kernel that runs. A boxd machine comes without the headers for it.
+[ -e "/lib/modules/$(uname -r)/build" ] || { sudo apt-get update -qq; sudo apt-get install -y -qq "linux-headers-$(uname -r)" >/dev/null; }
 mkdir -p ~/virtax-one && cd ~/virtax-one
 read -r card address < <(ip -j route get 1.1.1.1 | python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["dev"], r["prefsrc"])')
 for file in SHA256SUMS virtax-install-linux-x86_64 vx-linux-x86_64.tar.gz; do

@@ -22,6 +22,21 @@ pub struct Swaps {
     pub forms_left: usize,
 }
 
+/// Every page of Postgres's log begins at a multiple of this, in its files and in its shared memory.
+const LOG_PAGE: usize = 4096;
+
+/// How long the header is, if these bytes begin a log page that goes on with a record from the page before
+/// (postgres/src/include/access/xlog_internal.h).
+fn log_header(page: &[u8]) -> Option<usize> {
+    const GOES_ON: u16 = 1;
+    const LONG: u16 = 2;
+    let head = page.get(..40)?;
+    let (magic, flags) = (u16::from_le_bytes([head[0], head[1]]), u16::from_le_bytes([head[2], head[3]]));
+    let address = u64::from_le_bytes(head[8..16].try_into().ok()?);
+    let is = matches!(magic >> 8, 0xd0 | 0xd1) && flags < 16 && flags & GOES_ON != 0 && address % LOG_PAGE as u64 == 0;
+    is.then_some(if flags & LONG != 0 { 40 } else { 24 })
+}
+
 fn bit(key: [u8; 4]) -> usize {
     (u32::from_le_bytes(key).wrapping_mul(0x9e37_79b1) >> 11) as usize
 }
@@ -62,8 +77,41 @@ impl Swaps {
         Ok(made)
     }
 
-    /// Changes `bytes` in place and calls `changed` with each place and its new bytes. Returns how many there were.
+    /// Changes `bytes`, which begin at a page, in place, and calls `changed` with each place and its new bytes. Returns
+    /// how many values there were.
     pub fn apply(&self, bytes: &mut [u8], mut changed: impl FnMut(usize, &[u8])) -> usize {
+        self.across_log_pages(bytes, &mut changed) + self.straight(bytes, &mut changed)
+    }
+
+    /// Postgres writes a header at the start of every page of its log, also in the middle of a record, and so in the
+    /// middle of a value. Joins what is on both sides of each such header, and changes both parts.
+    fn across_log_pages(&self, bytes: &mut [u8], changed: &mut impl FnMut(usize, &[u8])) -> usize {
+        let (mut count, most) = (0, self.longest.saturating_sub(1));
+        for page in (LOG_PAGE..bytes.len()).step_by(LOG_PAGE) {
+            let Some(header) = log_header(&bytes[page..]) else { continue };
+            let (begin, rest) = (page.saturating_sub(most), page + header);
+            let mut joined = [&bytes[begin..page], &bytes[rest..bytes.len().min(rest + most)]].concat();
+            let cut = page - begin;
+            let mut found = Vec::new();
+            self.straight(&mut joined, &mut |at, to: &[u8]| {
+                if at < cut && at + to.len() > cut {
+                    found.push((at, to.to_vec()));
+                }
+            });
+            zero(&mut joined);
+            for (at, to) in found {
+                let (first, second) = to.split_at(cut - at);
+                for (place, part) in [(begin + at, first), (rest, second)] {
+                    bytes[place..place + part.len()].copy_from_slice(part);
+                    changed(place, part);
+                }
+                count += 1;
+            }
+        }
+        count
+    }
+
+    fn straight(&self, bytes: &mut [u8], changed: &mut impl FnMut(usize, &[u8])) -> usize {
         let (mut at, mut count) = (0, 0);
         while at + SHORTEST <= bytes.len() {
             let key = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
@@ -154,6 +202,28 @@ mod tests {
         let mut bytes = b"<<amara.eze@example.test>> AMARA.EZE@EXAMPLE.TEST".to_vec();
         assert_eq!(swaps().apply(&mut bytes, |_, _| {}), 2);
         assert_eq!(bytes, b"<<bqkfw.pzt@example.test>> BQKFW.PZT@EXAMPLE.TEST");
+    }
+
+    #[test]
+    fn a_value_that_a_log_page_header_cuts_in_two_is_replaced() {
+        let (from, to) = (b"amara.eze@example.test", b"bqkfw.pzt@example.test");
+        for (flags, header) in [(5u8, 24), (3, 40)] {
+            for cut in 1..from.len() {
+                let laid = |text: &[u8]| {
+                    let mut bytes = vec![b'.'; 2 * LOG_PAGE];
+                    bytes[LOG_PAGE - cut..LOG_PAGE].copy_from_slice(&text[..cut]);
+                    let head = [&[0x16, 0xd1, flags, 0, 1, 0, 0, 0][..], &0x32a_2000u64.to_le_bytes(), &[7; 24]].concat();
+                    bytes[LOG_PAGE..LOG_PAGE + header].copy_from_slice(&head[..header]);
+                    bytes[LOG_PAGE + header..LOG_PAGE + header + text.len() - cut].copy_from_slice(&text[cut..]);
+                    bytes
+                };
+                let mut bytes = laid(from);
+                let mut written = bytes.clone();
+                let count = swaps().apply(&mut bytes, |at, part| written[at..at + part.len()].copy_from_slice(part));
+                assert_eq!(count, 1, "cut {cut}, header {header}");
+                assert!(bytes == laid(to) && written == laid(to), "cut {cut}, header {header}");
+            }
+        }
     }
 
     #[test]

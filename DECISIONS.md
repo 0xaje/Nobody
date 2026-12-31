@@ -58,3 +58,14 @@ the allocator's lock, whether it is free, and clears it where it lies. The check
 
 The app's programs, the database server with its helpers, and every connection that holds a transaction open. Idle
 connections come and go as the app likes, so they are not compared.
+
+## 10. Postgres's log is read across its page headers
+
+Each 8 KiB page of the write-ahead log begins with a header, also in the middle of a record, so a value there is in two
+parts with 24 or 40 other bytes between them. The cleaner and the checker each join the parts, with code of their own. A
+possible split that looked like chance led to this: 14 of a value's 16 bytes were really there.
+
+## 11. Freed memory is cleared in rounds
+
+The outside map of used pages is older than the command that uses it. Starting that command made virtax's agent copy the
+old password into pages that were not on the map. Each round has a new map, and the rounds end when one finds nothing.

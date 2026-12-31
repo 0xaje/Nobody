@@ -31,6 +31,18 @@ pub struct Finding {
     pub then: Option<u64>,
 }
 
+/// The two parts of a value at the edges of pages that nothing shows to follow each other.
+#[derive(Serialize, Debug)]
+pub struct Split {
+    pub value: String,
+    pub kind: String,
+    pub form: &'static str,
+    /// How many bytes of the value end the one page, and how many begin the other.
+    pub parts: (usize, usize),
+    /// Where those parts begin, in bytes from the source's start. There can be more pages like the second.
+    pub places: (u64, u64),
+}
+
 #[derive(Serialize, Default, Debug)]
 pub struct Told {
     pub pages: u64,
@@ -47,6 +59,9 @@ pub struct Told {
     pub pages_mapped: u64,
     /// Both parts of a value are at page edges, and nothing shows whether the pages follow each other.
     pub splits_unresolved: usize,
+    /// The first of them, by value id and place, never by the value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub splits: Vec<Split>,
     /// The same with parts too short to tell from chance.
     pub splits_faint: usize,
 }
@@ -66,6 +81,19 @@ struct Half {
     split: usize,
     /// Whether the page holds the first part, at its end.
     first: bool,
+    /// How far into its page a second part begins: 0, or after the header of a page of Postgres's log.
+    skip: usize,
+}
+
+/// Postgres puts a header before each page of its log, and a record goes on after it. Where that is so, how long it is.
+/// It may take other pages for such a one: they are then only looked at in one more place.
+fn log_header(page: &[u8]) -> usize {
+    let goes_on = page[1] & 0xfe == 0xd0 && page[2] & 0xf1 == 1 && page[3] == 0;
+    match (goes_on, page[2] & 2) {
+        (false, _) => 0,
+        (true, 0) => 24,
+        (true, _) => 40,
+    }
 }
 
 const EMPTY: u64 = 0xcbf2_9ce4_8422_2325;
@@ -109,22 +137,26 @@ impl<'a> Edges<'a> {
     }
 
     fn look(&self, number: u64, page: &[u8], lower: &[u8], out: &mut Vec<Half>) {
-        for (first, table) in [(true, &self.ends), (false, &self.starts)] {
-            for (bytes, folds) in [(page, false), (lower, true)] {
+        let header = log_header(page);
+        let sides = [(true, 0, &self.ends), (false, 0, &self.starts), (false, header, &self.starts)];
+        for (first, skip, table) in &sides[..if header == 0 { 2 } else { 3 }] {
+            let (first, skip) = (*first, *skip);
+            for (bytes, folds) in [(&page[skip..], false), (&lower[skip..], true)] {
+                let size = bytes.len();
                 let (mut hash, mut hashed) = (EMPTY, 0);
                 // The table is in order of length.
-                for (length, parts) in table.iter().take_while(|(length, _)| *length <= PAGE) {
+                for (length, parts) in table.iter().take_while(|(length, _)| *length <= size) {
                     while hashed < *length {
-                        hash = more(hash, if first { bytes[PAGE - 1 - hashed] } else { bytes[hashed] });
+                        hash = more(hash, if first { bytes[size - 1 - hashed] } else { bytes[hashed] });
                         hashed += 1;
                     }
-                    let seen = if first { &bytes[PAGE - length..] } else { &bytes[..*length] };
+                    let seen = if first { &bytes[size - length..] } else { &bytes[..*length] };
                     for &needle in parts.get(&hash).into_iter().flatten() {
                         let (one, its) = self.needles[needle];
                         let split = if first { *length } else { one.bytes.len() - length };
                         let part = if first { &one.bytes[..split] } else { &one.bytes[split..] };
                         if its == folds && part == seen {
-                            out.push(Half { page: number, needle, split, first });
+                            out.push(Half { page: number, needle, split, first, skip });
                         }
                     }
                 }
@@ -286,7 +318,7 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
 
     // The other parts of the halves found, wherever they are.
     let wanted: HashSet<(usize, usize, bool)> = halves.iter().map(|h| (h.needle, h.split, !h.first)).collect();
-    let others = Mutex::new(HashMap::<(usize, usize, bool), Vec<u64>>::new());
+    let others = Mutex::new(HashMap::<(usize, usize, bool), Vec<(u64, usize)>>::new());
     if !wanted.is_empty() {
         let edges = Edges::new(needles, wanted.iter().copied());
         let again = chunks(source, asked.threads, |from, bytes, own| {
@@ -297,7 +329,7 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
             }
             let mut others = others.lock().unwrap();
             for part in parts {
-                others.entry((part.needle, part.split, part.first)).or_default().push(part.page);
+                others.entry((part.needle, part.split, part.first)).or_default().push((part.page, part.skip));
             }
         });
         told.pages_failed = told.pages_failed.max(again);
@@ -319,21 +351,38 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
         let (needle, _) = edges.needles[half.needle];
         let Some(pages) = others.get(&(half.needle, half.split, !half.first)) else { continue };
         let (mut joined, mut apart) = (false, false);
-        for &page in pages {
+        for &(page, skip) in pages {
             let (before, after) = if half.first { (half.page, page) } else { (page, half.page) };
-            if before + 1 == after {
+            let skip = half.skip.max(skip) as u64;
+            if before + 1 == after && skip == 0 {
                 // Neighbours: the straight search has counted it.
                 joined = true;
-            } else if walked.joined.contains(&(before, after)) {
+            } else if before + 1 == after || walked.joined.contains(&(before, after)) {
                 joined = true;
-                found.push(finding(needle, (before + 1) * page_size - half.split as u64, Some(after * page_size)));
+                found.push(finding(needle, (before + 1) * page_size - half.split as u64, Some(after * page_size + skip)));
             } else {
                 apart = true;
             }
         }
         if apart && !joined {
             let longer = half.split.max(needle.bytes.len() - half.split);
-            if longer >= TELLING { told.splits_unresolved += 1 } else { told.splits_faint += 1 }
+            if longer < TELLING {
+                told.splits_faint += 1;
+                continue;
+            }
+            told.splits_unresolved += 1;
+            if told.splits.len() < 20 {
+                let whole = finding(needle, 0, None);
+                let (page, skip) = pages[0];
+                let (before, after) = if half.first { (half.page, page) } else { (page, half.page) };
+                told.splits.push(Split {
+                    value: whole.value,
+                    kind: whole.kind,
+                    form: whole.form,
+                    parts: (half.split, needle.bytes.len() - half.split),
+                    places: ((before + 1) * page_size - half.split as u64, after * page_size + half.skip.max(skip) as u64),
+                });
+            }
         }
     }
 
@@ -413,6 +462,23 @@ mod tests {
     }
 
     #[test]
+    fn a_value_that_a_log_page_header_cuts_in_two_is_found() {
+        for (flags, header) in [(5u8, 24), (3, 40)] {
+            // The second is at the end of one chunk and the start of the next.
+            for page in [1, CHUNK as usize / PAGE] {
+                for split in 1..EMAIL.len() {
+                    let mut source = held(page + 2);
+                    put(&mut source, page * PAGE - split, &EMAIL[..split]);
+                    put(&mut source, page * PAGE, &[0x16, 0xd1, flags, 0, 1, 0, 0, 0]);
+                    put(&mut source, page * PAGE + header, &EMAIL[split..]);
+                    let told = told(&source, false);
+                    assert_eq!((told.matches, told.splits_unresolved), (1, 0), "page {page}, split {split}, header {header}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_split_nothing_explains_is_unresolved() {
         for split in 1..EMAIL.len() {
             let mut source = held(8);
@@ -420,6 +486,7 @@ mod tests {
             put(&mut source, 6 * PAGE, &EMAIL[split..]);
             let told = told(&source, false);
             assert_eq!((told.matches, told.splits_unresolved), (0, 1), "split {split}");
+            assert_eq!(told.splits[0].parts, (split, EMAIL.len() - split));
         }
     }
 
