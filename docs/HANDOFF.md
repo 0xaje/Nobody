@@ -10,11 +10,11 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
    One such split was there in earlier jobs too. Have the checker say where it is, then see what lies there: a real half of
    a value has to be cleared, and one that chance explains has to be proven so. Do not loosen the rule to pass.
    That check took 653 s, on battery and before the checker let go of the file cache; measure it again.
-2. **The bug check on a cleaned copy has still not run.** The fork for it started, but virtax answered "the machine's
-   worker, or init in the machine, does not answer" to the first command. Cause unknown. The same words ended the job's
-   disk check. See whether the lab was overloaded or asleep before calling it a virtax bug.
-3. **Run one whole job** (`lab/job.sh --leave`) and see it end verified, the bug check on the cleaned copy included. That
-   bug check has never run.
+2. **Done on 31 December: the bug check on a cleaned copy.** In a fork of the same frozen copy: 200 customers and healthy,
+   bug present, absent after restarting listmonk. The day before, virtax did not answer there; the laptop was on battery
+   and short of memory, and the cause was not shown.
+3. **Run one whole job** (`lab/job.sh --leave`) and see it end verified, the bug check on the cleaned copy included. The
+   VM was restarted on 31 December: `shop-prod` lost its open transaction, so trigger the bug again first.
 4. **Prove refusal:** plant a listed value after cleaning, and see the job refused.
 5. **The machine's own record:** the database password in the machine's variables travels with a point.
 6. **Separation** from the source: delete the source and its points, `merge`, `export`. Then signed evidence, and on
