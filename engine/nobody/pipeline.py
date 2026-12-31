@@ -19,6 +19,7 @@ import virtax
 
 from . import detect, evidence, inventory, record, recover, sever
 from .adapters.postgres import Postgres
+from .adapters.redis import Redis
 from .check import Checker
 from .cluster import Cluster, Guest
 from .errors import Inconclusive, Refused
@@ -107,6 +108,8 @@ class Job:
         return done.text.strip()
 
     def accepts(self, guest: Guest, credential: Credential, secret: str) -> bool:
+        if credential.cache and self.policy.cache:
+            return Redis(guest, self.policy.cache).accepts(secret)
         if credential.role:
             devices = self.cluster.client.machine.get(guest.machine).shape.devices
             address = next(d.address for d in devices if isinstance(d, virtax.NetDevice) and d.address)
@@ -133,8 +136,8 @@ class Job:
         said = guest.must("listing processes", ["bash", "-c", PROCESSES]).decode()
         rows = (line.split(" ", 2) for line in said.splitlines())
         app = {f"{pid} {began} {exe}" for pid, began, exe in rows if exe.removesuffix(" (deleted)") in self.policy.keep}
-        if not app:
-            raise Refused("none of the programs to keep runs in the machine")
+        if missing := set(self.policy.keep) - {line.split(" ", 2)[2].removesuffix(" (deleted)") for line in app}:
+            raise Refused(f"these programs to keep do not run in the machine: {', '.join(sorted(missing))}")
         return app
 
     def alive(self, guest: Guest) -> set[str]:
@@ -220,6 +223,7 @@ class Job:
             "separate": self.policy.separate,
             "fields": [str(f) for f in self.policy.fields],
             "credentials": len(self.policy.credentials),
+            "cache": self.policy.cache is not None,
             "health_check": evidence.file_digest(self.checks / self.policy.health),
             "bug_check": evidence.file_digest(self.checks / self.policy.bug),
         }
@@ -247,6 +251,8 @@ class Job:
 
         with self.stage("inventory") as told:
             reader = self.fork(point, "reader")
+            if self.policy.cache:
+                reader.put("/run/nobody-clean", self.cleaner.read_bytes())
             listed = inventory.take(reader, self.policy)
             told["values"] = listed.counts
             values = listed.for_checker()
@@ -407,8 +413,11 @@ class Job:
     def clean(self, copy: Guest, listed: inventory.Inventory) -> dict:
         database = Postgres(copy, self.policy)
         database.ready()
+        cache = Redis(copy, self.policy.cache) if self.policy.cache else None
+        renamed = cache.rename(listed.for_cleaner()) if cache else None
         swapped = json.loads(copy.sealed("replacing values", ["/run/nobody-clean", "swap"], listed.for_cleaner(), seconds=180))
         database.settle()
+        looked_up = cache.whole() if cache else None
         scrubbed = json.loads(copy.must("scrubbing", ["/run/nobody-clean", "scrub"], seconds=120))
         # The map is made after the replacing, so that a page freed later can only hold what was already replaced.
         copy.put("/run/nobody-wipe.ko", self.wiper.read_bytes())
@@ -425,7 +434,8 @@ class Job:
         copy.put("/run/nobody-pages", self.checker.occupied(copy.machine))
         wiped.append(json.loads(copy.must("clearing the cleaner's traces", wipe, seconds=120)))
         copy.must("removing the cleaner", ["rm", "/run/nobody-clean", "/run/nobody-wipe.ko", "/run/nobody-pages"])
-        return {"replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
+        told = {"replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
+        return told | ({"redis": {"renamed": renamed, "looked_up": looked_up}} if cache else {})
 
     def check_disks(self, point: virtax.Point, values: bytes) -> list[dict]:
         inspector = self.helper("inspector")

@@ -47,6 +47,17 @@ class Credential:
     login: str | None
     """A script that signs in with the secret on its standard input, and says accepted or refused. A role's password needs
     none, as the database's adapter tries it."""
+    cache: bool = False
+    """It is the password of the policy's cache, which keeps a hash of it and tries it itself."""
+
+
+@dataclass(frozen=True)
+class Cache:
+    """Redis in the same machine."""
+
+    port: int
+    secret: str | None
+    """The file with its password."""
 
 
 @dataclass(frozen=True)
@@ -68,6 +79,7 @@ class Policy:
     """Kinds of personal data that are looked for in every column of the database."""
     reviewed: tuple[str, ...] = ()
     """Columns that a person has looked at and that may stay as they are, though they look like personal data."""
+    cache: Cache | None = None
 
 
 def _only(at: str, given: Any, known: set[str], needed: set[str]) -> dict[str, Any]:
@@ -89,24 +101,26 @@ def _field(at: str, text: Any) -> Field:
 
 
 def _credential(at: str, given: Any) -> Credential:
-    one = _only(at, given, {"name", "env", "file", "role", "hash", "column", "login"}, {"name"})
+    one = _only(at, given, {"name", "env", "file", "role", "hash", "column", "login", "cache"}, {"name"})
     if ("env" in one) == ("file" in one):
         raise BadPolicy(f"{at} must have either env or file")
     if ("hash" in one) != ("column" in one) or one.get("hash") not in (None, "sha256", "bcrypt"):
         raise BadPolicy(f"{at}: hash is sha256 or bcrypt, and goes with column")
     if one.get("role") is not None and not WORD.match(one["role"]):
         raise BadPolicy(f"{at}.role is not a role's name")
-    if not one.get("role") and not one.get("login"):
-        raise BadPolicy(f"{at} needs role or login, or nothing would show that the copy's secret fails on the source")
+    if one.get("cache", False) not in (True, False):
+        raise BadPolicy(f"{at}.cache is true or false")
+    if not one.get("role") and not one.get("login") and not one.get("cache"):
+        raise BadPolicy(f"{at} needs role, login or cache, or nothing would show that the copy's secret fails on the source")
     column = _field(f"{at}.column", one["column"]) if "column" in one else None
-    return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column, one.get("login"))
+    return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column, one.get("login"), one.get("cache", False))
 
 
 def parse(text: str) -> Policy:
     top = _only(
         "the policy",
         yaml.safe_load(text),
-        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed"},
+        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed", "cache"},
         {"version", "source", "database", "fields", "checks", "keep", "expires_after"},
     )
     if top["version"] != 1:
@@ -133,6 +147,14 @@ def parse(text: str) -> Policy:
         raise BadPolicy("detect can list email, phone, card and name")
     if not isinstance(reviewed, list) or not all(isinstance(r, str) for r in reviewed) or (reviewed and not detect):
         raise BadPolicy("reviewed lists columns by name, and goes with detect")
+    cache = None
+    if "cache" in top:
+        given = _only("cache", top["cache"], {"kind", "port", "secret"}, {"kind"})
+        if given["kind"] != "redis" or not isinstance(given.get("port", 6379), int):
+            raise BadPolicy("cache.kind must be redis, and cache.port a number")
+        cache = Cache(given.get("port", 6379), given.get("secret"))
+    if any(isinstance(c, dict) and c.get("cache") for c in top.get("credentials") or []) and not cache:
+        raise BadPolicy("a credential is the cache's, and the policy has no cache")
     span = SPAN.match(str(top["expires_after"]))
     if not span:
         raise BadPolicy("expires_after must be a number and m, h or d, such as 24h")
@@ -150,6 +172,7 @@ def parse(text: str) -> Policy:
         digest=hashlib.sha256(text.encode()).hexdigest(),
         detect=tuple(detect),
         reviewed=tuple(reviewed),
+        cache=cache,
     )
 
 

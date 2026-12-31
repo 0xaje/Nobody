@@ -12,6 +12,7 @@ import bcrypt
 
 from . import invent
 from .adapters.postgres import Postgres, scram
+from .adapters.redis import Redis
 from .cluster import Guest
 from .errors import Refused
 from .policy import Credential, Policy
@@ -53,6 +54,9 @@ def take(guest: Guest, policy: Policy) -> Inventory:
     database, inventory = Postgres(guest, policy), Inventory()
     columns = [(f, database.values(f), database.indexed(f)) for f in policy.fields]
     everything = {value for _, values, _ in columns for value in values}
+    cached = Redis(guest, policy.cache).strangers(everything) if policy.cache else {}
+    # An invented value may be none of these either.
+    everything.update(value for values in cached.values() for value in values)
     for column, values, ordered in columns:
         kind = "email" if all("@" in v for v in values) else "text"
         new = [v for v in values if v not in inventory.pairs]
@@ -63,6 +67,12 @@ def take(guest: Guest, policy: Policy) -> Inventory:
         except invent.CannotInvent as why:
             raise Refused(f"{column}: {why}") from None
         inventory.add(str(column), kind, made)
+    for kind, values in cached.items():
+        try:
+            made = invent.pairs(values, "email" if kind == "email" else "text", ordered=False, avoid=everything)
+        except invent.CannotInvent as why:
+            raise Refused(f"{kind} in Redis: {why}") from None
+        inventory.add(f"only in Redis: {kind}", "email" if kind == "email" else "text", made)
     for credential in policy.credentials:
         found = credential_pairs(guest, database, credential)
         inventory.add(credential.name, "secret", found)
@@ -81,6 +91,9 @@ def credential_pairs(guest: Guest, database: Postgres, wanted: Credential) -> di
     if wanted.role:
         kept = database.role_secret(wanted.role)
         out[kept] = scram(made, kept)
+    if wanted.cache:
+        # Redis keeps the hash of a password and not the password, but for its configuration.
+        out[hashlib.sha256(real.encode()).hexdigest()] = hashlib.sha256(made.encode()).hexdigest()
     if wanted.hash and wanted.column:
         held = set(database.values(wanted.column))
         if wanted.hash == "sha256":

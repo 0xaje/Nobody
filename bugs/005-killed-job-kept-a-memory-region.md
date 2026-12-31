@@ -19,4 +19,4 @@
 
 **Test that proves it is solved:** `tests/live/killed.py`, in the stage "take the artifact's digests", and killing `nobody open` at three moments; unit tests in `tests/unit/test_evidence.py`.
 
-**Status:** fixed, and its test on real virtax is running
+**Status:** solved

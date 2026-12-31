@@ -44,6 +44,10 @@ pub fn judge(evidence: &str, now: u64, revoked: &str, policy: Option<&str>) -> V
     let secrets = number("/policy/credentials");
     let tried = [number("/checks/credentials/refused_by_source"), number("/checks/credentials/accepted_by_copy")];
     need(secrets.is_some() && tried == [secrets; 2], "the copy's credentials were not shown to fail on the source and work in the copy");
+    if yes("/policy/cache") {
+        let keys = (number("/checks/cache/renamed/keys"), number("/checks/cache/looked_up/keys"));
+        need(matches!(keys, (Some(a), Some(b)) if a > 0 && b > 0), "not everything in the cache was looked up again after cleaning");
+    }
     need(yes("/checks/source/unchanged"), "the source was not shown to be unchanged");
     if all.pointer("/policy/separate") != Some(&Value::Bool(false)) {
         let layers = number("/checks/separation/source_layers");
@@ -139,6 +143,11 @@ mod tests {
             *bad.pointer_mut(place).unwrap() = value;
             assert!(!told(&bad).is_empty(), "{place}");
         }
+        let mut cached = good();
+        cached["policy"]["cache"] = json!(true);
+        assert_eq!(told(&cached).len(), 1);
+        cached["checks"]["cache"] = json!({ "renamed": { "keys": 9 }, "looked_up": { "keys": 9 } });
+        assert!(told(&cached).is_empty());
         let good = good().to_string();
         assert!(judge(&good, 1999, "", None).is_empty());
         assert!(!judge(&good, 2000, "", None).is_empty());

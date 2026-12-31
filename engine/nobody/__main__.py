@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import evidence, policy, recover, release, report
+from . import evidence, library, policy, recover, release, report
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -36,6 +36,7 @@ def arguments() -> argparse.Namespace:
     make.add_argument("--policy", type=Path, required=True)
     make.add_argument("--bug", type=Path, help="the script that says present or absent; the policy's unless given")
     make.add_argument("--leave", action="store_true", help="keep the job's machines, to look at a failure")
+    make.add_argument("--replace", action="store_true", help="when the new copy is released, remove older ones of the same source and bug")
     proof = do.add_parser("proof", help="judge a proof by itself").add_subparsers(dest="proof", required=True).add_parser("verify")
     proof.add_argument("file", type=Path)
     proof.add_argument("--trust", type=Path, help="the public key to trust; this machine's own unless given")
@@ -52,6 +53,8 @@ def arguments() -> argparse.Namespace:
     give.add_argument("--trust", type=Path)
     revoke = do.add_parser("revoke", help="let a job's copy never be opened again")
     revoke.add_argument("job")
+    do.add_parser("copies", help="list the verified copies that there are")
+    do.add_parser("expire", help="remove copies whose time is over")
     do.add_parser("recover", help="remove what interrupted jobs left behind")
     return asked.parse_args()
 
@@ -89,6 +92,12 @@ def main() -> int:
         answer({"revoked": given.job}, f"revoked: {given.job}")
         return 0
 
+    if given.do == "copies":
+        there = library.copies(given.jobs)
+        words = [f"{c.job}  {c.source}  {c.point}  until {report.when(c.expires_at)}" for c in there]
+        answer({"copies": [vars(c) for c in there]}, "\n".join(words) or "no copies")
+        return 0
+
     if given.do == "proof":
         said = evidence.verify(judge, given.file, trust, revoked, *(("--policy", policy.load(given.policy).digest) if given.policy else ()))
         words = "genuine" if said["genuine"] else "NOT GENUINE"
@@ -109,6 +118,13 @@ def main() -> int:
             done = recover.recover(Cluster(client), Checker(str(given.programs / "nobody-check")), Severer(given.programs / "nobody-sever"), given.jobs)
             answer(done, "\n".join(f"{job}: {'left: ' + ', '.join(left) if left else 'all removed'}" for job, left in done.items()) or "nothing to recover")
             return 1 if any(done.values()) else 0
+
+        if given.do == "expire":
+            over = library.expired(given.jobs)
+            for copy in over:
+                library.remove(Cluster(client), given.jobs, copy, "expired")
+            answer({"removed": [c.job for c in over]}, "\n".join(f"removed: {c.job}" for c in over) or "none has expired")
+            return 0
 
         if given.do == "open":
             said = evidence.verify(judge, given.file, trust, revoked)
@@ -150,9 +166,14 @@ def main() -> int:
         else:
             for left in job.settle([job.artifact["point"]] if ended["released"] else []):
                 print(f"left behind: {left}", file=sys.stderr)
+        # Only now, with a new copy that passed: until then the last good one stays.
+        older = library.replaced_by(given.jobs, ended["job"]) if given.replace and ended["released"] else []
+        for copy in older:
+            library.remove(Cluster(client), given.jobs, copy, f"replaced by {ended['job']}")
         words = [f"{ended['result'].upper()}" + (f": {ended['why']}" if "why" in ended else "")]
         words += [f"copy:  {job.artifact['point']}"] if ended["released"] else ["nothing was released"]
-        answer(ended | {"proof": str(job.proof)}, "\n".join([*words, f"proof: {job.proof}"]))
+        words += [f"replaced: {c.job}" for c in older]
+        answer(ended | {"proof": str(job.proof), "replaced": [c.job for c in older]}, "\n".join([*words, f"proof: {job.proof}"]))
         return 0 if ended["released"] else 3 if ended["result"] == "inconclusive" else 1
 
 

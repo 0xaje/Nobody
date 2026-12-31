@@ -88,6 +88,7 @@ def build(journal: dict, *, ends_after: float, policy: dict, software: dict, art
         # The seal's stage fails when any of them is reached, so there is a list only when none was.
         "network": {"tried": len(tried), "reached": 0} if tried and stages["seal"]["state"] == "done" else None,
         "app": of("test the app", "health", "indexes_checked", "same_processes"),
+        "cache": of("clean", "redis").get("redis"),
         "bug": {"before": stages.get("inventory", {}).get("bug"), "after": stages.get("test the bug", {}).get("bug")},
         "credentials": {
             "refused_by_source": stages.get("inventory", {}).get("copys_credentials_refused"),

@@ -3,6 +3,10 @@
 //!   nobody-clean swap  < SEALED   holds every other process still, then replaces values in their memory and in files
 //!   nobody-clean scrub            overwrites free memory and free disk space, within limits
 //!   nobody-clean rewrite FROM TO  writes what one disk holds to another of the same size
+//!   nobody-clean redis read PORT SECRET     everything Redis holds, in base64: only for a machine that is thrown away
+//!   nobody-clean redis rename PORT SECRET < SEALED   gives names in Redis that hold a value their new ones; SECRET is the
+//!                                 file with Redis's password, or -
+//!   nobody-clean redis whole PORT SECRET             looks up everything in Redis by name, and has its files written anew
 //!   nobody-clean reach WHERE...   tries to open a connection to each HOST:PORT, and says which it could
 //!
 //! `swap` first prints a public key, made for this run alone, and then reads the pairs sealed to it (a libsodium sealed
@@ -11,6 +15,7 @@
 //! values.
 
 mod free;
+mod redis;
 mod rewrite;
 mod swap;
 
@@ -51,8 +56,9 @@ fn main() -> ExitCode {
         Some("scrub") => scrub(),
         Some("wipe") => wipe(&args[1..]),
         Some("rewrite") => rewrite::rewrite(&args[1..]),
+        Some("redis") => in_redis(&args[1..]),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {
@@ -221,6 +227,39 @@ fn hold() -> Result<Held, String> {
         }
     }
     Ok(held)
+}
+
+fn in_redis(args: &[String]) -> Result<String, String> {
+    let [what, port, secret] = args else { return Err("redis needs read, rename or whole, a port and a file or -".into()) };
+    let said = match what.as_str() {
+        "read" => {
+            use base64::Engine;
+            let held = redis::texts(&mut redis::Redis::open(port, secret)?)?;
+            let lines: Vec<_> = held.iter().map(|t| base64::engine::general_purpose::STANDARD.encode(t)).collect();
+            return Ok(lines.join("\n"));
+        }
+        "rename" => {
+            let mut pairs = read_pairs()?;
+            let mut swaps = Swaps::new(&pairs)?;
+            for pair in &mut pairs {
+                zero(&mut pair.from);
+                zero(&mut pair.to);
+            }
+            let told = redis::rename(&mut redis::Redis::open(port, secret)?, &swaps);
+            swaps.wipe();
+            serde_json::to_value(told?)
+        }
+        "whole" => {
+            let mut open = redis::Redis::open(port, secret)?;
+            let (told, log) = (redis::whole(&mut open)?, redis::files(&mut open)?);
+            serde_json::to_value(told).map(|mut told| {
+                told["log_written_anew"] = log.into();
+                told
+            })
+        }
+        _ => return Err("redis can read, rename and whole".into()),
+    };
+    Ok(said.map_err(|e| e.to_string())?.to_string())
 }
 
 fn swap_all() -> Result<String, String> {

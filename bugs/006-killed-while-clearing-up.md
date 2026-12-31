@@ -19,4 +19,4 @@
 
 **Test that proves it is solved:** `tests/live/killed.py`, in the case "clearing up": the released copy stays, the rest goes. The same after killing `nobody open`.
 
-**Status:** fixed, and its test on real virtax is running
+**Status:** solved

@@ -8,8 +8,8 @@ Every bug found while building Nobody, in Nobody or elsewhere. None of these rep
 | [002](002-secret-inside-base64.md) | A password stayed in memory inside a base64 sign-in header | Nobody | solved | |
 | [003](003-page-moved-after-map.md) | An old password stayed in a page that moved after the map was made | Nobody | solved | |
 | [004](004-refused-open-left-a-disk.md) | A refused `nobody open` left a disk behind and did not say so | Nobody | solved | |
-| [005](005-killed-job-kept-a-memory-region.md) | A job killed while it took digests left a memory region that recovery did not remove | Nobody | fixed, test running | |
-| [006](006-killed-while-clearing-up.md) | A job killed after its end, while it cleared up, was not recovered | Nobody | fixed, test running | |
+| [005](005-killed-job-kept-a-memory-region.md) | A job killed while it took digests left a memory region that recovery did not remove | Nobody | solved | |
+| [006](006-killed-while-clearing-up.md) | A job killed after its end, while it cleared up, was not recovered | Nobody | solved | |
 
 No bug in virtax has been confirmed. One thing was seen and could not be repeated: on 30 December, clocks of forked machines
 stood still on a host whose own clock was `kvm-clock`. On 31 December, with virtax 0.1.29, 4 of 4 forks' clocks ran there.
