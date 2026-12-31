@@ -1,0 +1,11 @@
+--- a/desk.py
++++ b/desk.py
+@@ -38,7 +38,7 @@
+     state["export"] = "waiting"
+     exporting.acquire()
+     state["export"] = "running"
+-    lines = [f"{json.loads(details)['subject']},{email}" for email, details in ask("SELECT c.email, t.details FROM tickets t JOIN customers c ON c.id = t.customer")]
++    lines = [f"{json.loads(details).get('subject', '')},{email}" for email, details in ask("SELECT c.email, t.details FROM tickets t JOIN customers c ON c.id = t.customer")]
+     with open("/desk/export.csv", "w") as file:
+         file.write("\n".join(lines))
+     os.remove("/desk/export.csv")

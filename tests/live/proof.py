@@ -84,7 +84,7 @@ def main(client: virtax.Client, path: Path, policy: str) -> bool:
 
     nobody("revoke", evidence["job"])
     code, said = nobody("open", str(path))
-    expect("revoked: not opened", code == 1 and "revoked" in said, said)
+    expect("revoked: not opened", code == 3 and "revoked" in said, said)
     expect("nothing is left behind", machines() == before)
     return all(passed)
 

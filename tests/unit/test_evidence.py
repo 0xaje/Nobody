@@ -40,8 +40,9 @@ def test_the_configuration_digest_sees_every_change():
 
 
 def test_a_proof_without_a_release_opens_nothing(tmp_path):
-    with pytest.raises(Refused, match="expired"):
-        release.give(None, None, None, None, tmp_path / "x", {"release": False, "why": ["the evidence has expired"]}, "job-0123456789")
+    for genuine, error in ((True, Inconclusive), (False, Refused)):
+        with pytest.raises(error, match="for a reason"):
+            release.give(None, None, None, None, tmp_path / "x", {"genuine": genuine, "release": False, "why": ["for a reason"]}, "job-0123456789")
 
 
 def test_only_jobs_whose_program_is_gone_are_recovered(tmp_path):

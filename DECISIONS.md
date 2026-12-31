@@ -157,3 +157,11 @@ Live values are replaced in place, so open connections go on. Each InnoDB page h
 one was right; at the end every page is read and compared. Three things would have broken quietly: the adaptive hash index finds
 rows by a hash of their old bytes, so it is off meanwhile; both logs have checksums over their contents, so new ones are started; and the
 server remembers a hash of each password it let in, so the old password would still have opened the copy until `FLUSH PRIVILEGES`.
+
+## 22. SDKs and CI only call what is there (31 December 2026)
+
+The Python and TypeScript SDKs are one file each and speak to `nobody serve`; the Rust one runs the command. A test compares the first
+two with the API's own description, so a new route cannot be forgotten. The CI script uses a valid copy again, but only one that the
+independent `nobody-proof` accepts for this very policy. "There was no copy" has an exit code of its own, 3, as a CI that reads
+it as a pass would hide the very thing it is for. The machine is removed when the test fails and when the CI job is cancelled.
+A pull request from a fork must never run it: the runner is a machine of the owner's, and the test is the author's code.

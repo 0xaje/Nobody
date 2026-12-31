@@ -9,7 +9,7 @@ from pathlib import Path
 from . import evidence
 from .check import Checker
 from .cluster import Cluster, Guest
-from .errors import Refused
+from .errors import Inconclusive, Refused
 from .sever import Severer, let_go
 
 LABEL = "nobody.released"
@@ -23,7 +23,8 @@ def signed(proof: Path) -> dict:
 def give(cluster: Cluster, checker: Checker, severer: Severer, inspector, proof: Path, said: dict, job: str) -> Guest:
     """`inspector` makes a sealed machine that disks are attached to. The caller removes it, whatever happens."""
     if not said["release"]:
-        raise Refused("the proof does not allow a release: " + "; ".join(said["why"]))
+        # As `proof verify` ends: a changed file is refused, and one that is genuine but expired or revoked is no answer now.
+        raise (Inconclusive if said["genuine"] else Refused)("the proof does not allow a release: " + "; ".join(said["why"]))
     artifact = signed(proof)["artifact"]
     point = cluster.client.point.get(artifact["point"])
     if evidence.configuration(point) != artifact["config"]:
