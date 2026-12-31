@@ -30,7 +30,7 @@ else
     say "Postgres 17"
     disk=$(vx disk from-image docker.io/library/postgres:17-bookworm --name "$name-boot" --json | jq -r .id)
     vx disk wait "$disk" >&2
-    machine=$(vx machine create "$disk" --name "$name" --cpus 2 --memory 2G --net "eth0=$net" \
+    machine=$(vx machine create "$disk" --name "$name" --cpus 2 --memory 2G --net "eth0=$net" --known-as "eth0=$name" \
         --env POSTGRES_USER=listmonk --env "POSTGRES_PASSWORD=$database" --env POSTGRES_DB=listmonk --wait --json | jq -r .id)
 fi
 secret >"$work/shop/admin-password"

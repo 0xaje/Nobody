@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import secrets
+from collections import Counter
 from dataclasses import dataclass, field
 
 import bcrypt
@@ -15,7 +16,7 @@ from .adapters.postgres import Postgres, scram
 from .adapters.redis import Redis
 from .cluster import Guest
 from .errors import Refused
-from .policy import Credential, Policy
+from .policy import Credential, Field, Policy
 
 
 @dataclass
@@ -27,6 +28,8 @@ class Inventory:
     counts: dict[str, int] = field(default_factory=dict)
     secrets: list[tuple[Credential, str, str]] = field(default_factory=list, repr=False)
     """Each credential as it is in the source, and as it is in the copy."""
+    fields: set[str] = field(default_factory=set, repr=False)
+    """The values of this machine's own listed fields."""
 
     def add(self, what: str, kind: str, pairs: dict[str, str]) -> None:
         for real, made in pairs.items():
@@ -49,44 +52,102 @@ class Inventory:
         return ("\n".join(lines) + "\n").encode()
 
 
-def take(guest: Guest, policy: Policy) -> Inventory:
+@dataclass(frozen=True)
+class Read:
+    """What one machine's database and cache hold of the fields its policy lists."""
+
+    guest: Guest
+    policy: Policy
+    database: Postgres
+    columns: list[tuple[Field, list[str], bool]] = field(repr=False)
+    """Each field with its values, and whether an index is in their order."""
+    cached: dict[str, list[str]] = field(repr=False)
+
+
+def read(guest: Guest, policy: Policy) -> Read:
     """Reads the inventory fork, which is then thrown away: reading leaves values where they were not before."""
-    database, inventory = Postgres(guest, policy), Inventory()
+    database = Postgres(guest, policy)
     columns = [(f, database.values(f), database.indexed(f)) for f in policy.fields]
-    everything = {value for _, values, _ in columns for value in values}
-    cached = Redis(guest, policy.cache).strangers(everything) if policy.cache else {}
-    # An invented value may be none of these either.
-    everything.update(value for values in cached.values() for value in values)
-    for column, values, ordered in columns:
-        kind = "email" if all("@" in v for v in values) else "text"
-        new = [v for v in values if v not in inventory.pairs]
-        if ordered and len(new) != len(values):
-            raise Refused(f"{column} is indexed and shares values with another field, whose order would clash")
-        try:
-            made = invent.pairs(database.in_order(new) if ordered else new, kind, ordered=ordered, avoid=everything)
-        except invent.CannotInvent as why:
-            raise Refused(f"{column}: {why}") from None
-        inventory.add(str(column), kind, made)
-    for kind, values in cached.items():
-        try:
-            made = invent.pairs(values, "email" if kind == "email" else "text", ordered=False, avoid=everything)
-        except invent.CannotInvent as why:
-            raise Refused(f"{kind} in Redis: {why}") from None
-        inventory.add(f"only in Redis: {kind}", "email" if kind == "email" else "text", made)
-    for credential in policy.credentials:
-        found = credential_pairs(guest, database, credential)
-        inventory.add(credential.name, "secret", found)
-        real = next(iter(found))
-        inventory.secrets.append((credential, real, inventory.pairs[real]))
-    return inventory
+    known = {value for _, values, _ in columns for value in values}
+    return Read(guest, policy, database, columns, Redis(guest, policy.cache).strangers(known) if policy.cache else {})
 
 
-def credential_pairs(guest: Guest, database: Postgres, wanted: Credential) -> dict[str, str]:
+def decide(reads: list[Read]) -> list[Inventory]:
+    """One list for all the machines, as each can hold what is the others': an inventory for each, with its own secrets."""
+    out = [Inventory() for _ in reads]
+    for one in out[1:]:
+        one.pairs, one.kinds = out[0].pairs, out[0].kinds
+    columns = [(read.database, str(f), values, ordered, told) for read, told in zip(reads, out) for f, values, ordered in read.columns]
+    cached = [(kind, values, told) for read, told in zip(reads, out) for kind, values in read.cached.items()]
+    # An invented value may be none of these, wherever it is.
+    real = {v for _, _, values, _, _ in columns for v in values} | {v for _, values, _ in cached for v in values}
+
+    def make(what: str, kind: str, values: list[str], ordered: bool) -> dict[str, str]:
+        try:
+            return invent.pairs(values, kind, ordered=ordered, avoid=real)
+        except invent.CannotInvent as why:
+            raise Refused(f"{what}: {why}") from None
+
+    # Ordered ones first, as their invented values must keep an order. Columns that share values, such as the email in two
+    # databases, are put in order together.
+    left = [c for c in columns if c[3]]
+    while left:
+        group, values = [left.pop(0)], set()
+        values.update(group[0][2])
+        while near := next((c for c in left if values & set(c[2])), None):
+            left.remove(near)
+            group.append(near)
+            values.update(near[2])
+        names, kinds = " and ".join(name for _, name, _, _, _ in group), {_kind(c[2]) for c in group}
+        if len(kinds) > 1:
+            raise Refused(f"{names} share values and are of different kinds")
+        orders = [database.in_order(sorted(values)) for database in {id(c[0]): c[0] for c in group}.values()]
+        if any(order != orders[0] for order in orders):
+            raise Refused(f"{names} share values that their databases put in different orders")
+        made = make(names, kinds.pop(), orders[0], True)
+        for _, name, own, _, told in group:
+            told.add(name, _kind(own), {v: made[v] for v in own})
+    for what, kind, values, told in [
+        *((name, _kind(values), values, told) for _, name, values, ordered, told in columns if not ordered),
+        *((f"only in Redis: {kind}", "email" if kind == "email" else "text", values, told) for kind, values, told in cached),
+    ]:
+        made = make(what, kind, [v for v in values if v not in told.pairs], False)
+        told.add(what, kind, {v: told.pairs.get(v) or made[v] for v in values})
+    borrowed = []
+    for read, told in zip(reads, out):
+        for credential in read.policy.credentials:
+            found = credential_pairs(read.guest, read.database, credential, told.pairs)
+            told.add(credential.name, "secret", found)
+            secret = next(iter(found))
+            if credential.elsewhere:
+                borrowed.append((credential, secret))
+            else:
+                told.secrets.append((credential, secret, told.pairs[secret]))
+    for credential, secret in borrowed:
+        if not any(secret == own for told in out for _, own, _ in told.secrets):
+            raise Refused(f"{credential.name} is said to open another machine of the group, and none has it")
+    for told in out:
+        told.fields = {v for c in columns if c[4] is told for v in c[2]}
+    return out
+
+
+def _kind(values: list[str]) -> str:
+    return "email" if all("@" in v for v in values) else "text"
+
+
+def shared(inventories: list[Inventory]) -> int:
+    """How many values of the listed fields are in more than one of the machines."""
+    count = Counter(value for one in inventories for value in one.fields)
+    return sum(n > 1 for n in count.values())
+
+
+def credential_pairs(guest: Guest, database: Postgres, wanted: Credential, known: dict[str, str]) -> dict[str, str]:
     source = ["cat", wanted.file] if wanted.file else ["printenv", wanted.env or ""]
     real = guest.must(f"reading {wanted.name}", source).decode().strip()
     if len(real) < 12 or not real.isascii():
         raise Refused(f"{wanted.name} is too short to be told apart from other text, or not ASCII")
-    made = invent.like(real, secrets.SystemRandom())
+    # Another machine of the group may have had it first; what is made from it here has to fit.
+    made = known.get(real) or invent.like(real, secrets.SystemRandom())
     out = {real: made}
     if wanted.role:
         kept = database.role_secret(wanted.role)

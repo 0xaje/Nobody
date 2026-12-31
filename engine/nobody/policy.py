@@ -49,6 +49,8 @@ class Credential:
     none, as the database's adapter tries it."""
     cache: bool = False
     """It is the password of the policy's cache, which keeps a hash of it and tries it itself."""
+    elsewhere: bool = False
+    """It opens another machine of the group, whose policy has it too and tries it."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,8 @@ class Policy:
     reviewed: tuple[str, ...] = ()
     """Columns that a person has looked at and that may stay as they are, though they look like personal data."""
     cache: Cache | None = None
+    together: str | None = None
+    """A script that says connected when the machine finds the others of its group."""
 
 
 def _only(at: str, given: Any, known: set[str], needed: set[str]) -> dict[str, Any]:
@@ -101,19 +105,22 @@ def _field(at: str, text: Any) -> Field:
 
 
 def _credential(at: str, given: Any) -> Credential:
-    one = _only(at, given, {"name", "env", "file", "role", "hash", "column", "login", "cache"}, {"name"})
+    one = _only(at, given, {"name", "env", "file", "role", "hash", "column", "login", "cache", "elsewhere"}, {"name"})
     if ("env" in one) == ("file" in one):
         raise BadPolicy(f"{at} must have either env or file")
     if ("hash" in one) != ("column" in one) or one.get("hash") not in (None, "sha256", "bcrypt"):
         raise BadPolicy(f"{at}: hash is sha256 or bcrypt, and goes with column")
     if one.get("role") is not None and not WORD.match(one["role"]):
         raise BadPolicy(f"{at}.role is not a role's name")
-    if one.get("cache", False) not in (True, False):
-        raise BadPolicy(f"{at}.cache is true or false")
-    if not one.get("role") and not one.get("login") and not one.get("cache"):
+    for flag in ("cache", "elsewhere"):
+        if one.get(flag, False) not in (True, False):
+            raise BadPolicy(f"{at}.{flag} is true or false")
+    if one.get("elsewhere") and any(k in one for k in ("role", "login", "cache", "hash")):
+        raise BadPolicy(f"{at} is tried on the machine it opens, so it has no role, login, cache or hash here")
+    if not one.get("elsewhere") and not one.get("role") and not one.get("login") and not one.get("cache"):
         raise BadPolicy(f"{at} needs role, login or cache, or nothing would show that the copy's secret fails on the source")
     column = _field(f"{at}.column", one["column"]) if "column" in one else None
-    return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column, one.get("login"), one.get("cache", False))
+    return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column, one.get("login"), one.get("cache", False), one.get("elsewhere", False))
 
 
 def parse(text: str) -> Policy:
@@ -135,7 +142,7 @@ def parse(text: str) -> Policy:
         raise BadPolicy("database has a name that is not a plain word")
     if not isinstance(top["fields"], list) or not top["fields"]:
         raise BadPolicy("fields must list at least one field")
-    checks = _only("checks", top["checks"], {"health", "bug"}, {"health", "bug"})
+    checks = _only("checks", top["checks"], {"health", "bug", "together"}, {"health", "bug"})
     # What the policy may ask for is only ever stricter: none of these can be turned off yet.
     require = _only("require", top.get("require") or {}, {"unread_pages", "matches", "separate_from_source"}, set())
     if require.get("unread_pages", 0) != 0 or require.get("matches", 0) != 0:
@@ -173,6 +180,7 @@ def parse(text: str) -> Policy:
         detect=tuple(detect),
         reviewed=tuple(reviewed),
         cache=cache,
+        together=str(checks["together"]) if "together" in checks else None,
     )
 
 

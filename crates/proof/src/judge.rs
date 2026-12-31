@@ -48,6 +48,12 @@ pub fn judge(evidence: &str, now: u64, revoked: &str, policy: Option<&str>) -> V
         let keys = (number("/checks/cache/renamed/keys"), number("/checks/cache/looked_up/keys"));
         need(matches!(keys, (Some(a), Some(b)) if a > 0 && b > 0), "not everything in the cache was looked up again after cleaning");
     }
+    if all.pointer("/policy/group").is_some_and(|g| !g.is_null()) {
+        // One of them may have no check of its own. That another's passed is what its engine released it for.
+        let together = &all["checks"]["together"];
+        let said = together.get("together").is_some_and(|t| t.is_null() || t.as_str().is_some_and(|t| t.starts_with("connected")));
+        need(said, "the machines of the group were not tried together");
+    }
     need(yes("/checks/source/unchanged"), "the source was not shown to be unchanged");
     if all.pointer("/policy/separate") != Some(&Value::Bool(false)) {
         let layers = number("/checks/separation/source_layers");
@@ -148,6 +154,13 @@ mod tests {
         assert_eq!(told(&cached).len(), 1);
         cached["checks"]["cache"] = json!({ "renamed": { "keys": 9 }, "looked_up": { "keys": 9 } });
         assert!(told(&cached).is_empty());
+        let mut grouped = good();
+        grouped["policy"]["group"] = json!({ "of": 2 });
+        assert_eq!(told(&grouped).len(), 1);
+        grouped["checks"]["together"] = json!({ "together": "alone" });
+        assert_eq!(told(&grouped).len(), 1);
+        grouped["checks"]["together"] = json!({ "together": "connected: 200 customers" });
+        assert!(told(&grouped).is_empty());
         let good = good().to_string();
         assert!(judge(&good, 1999, "", None).is_empty());
         assert!(!judge(&good, 2000, "", None).is_empty());

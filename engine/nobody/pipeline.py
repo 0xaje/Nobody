@@ -59,6 +59,8 @@ class Job:
     artifact: dict | None = None
     never: list[str] = field(default_factory=list, repr=False)
     """The real values, to make sure that the evidence holds none."""
+    group: dict | None = None
+    """When it is one of several connected machines: their names, and how many."""
 
     @property
     def proof(self) -> Path:
@@ -88,10 +90,12 @@ class Job:
             self.write()
             self.say(f"{entry['state']:>7}  {entry['seconds']:7.1f} s  {name}")
 
-    def fork(self, point: virtax.Point, role: str, given: dict[str, str] | None = None) -> Guest:
-        """Every fork is alone on a network of its own, so that copies cannot reach each other either."""
-        network = self.cluster.network(f"{self.id}-{role}")
-        self.networks.append(network)
+    def fork(self, point: virtax.Point, role: str, given: dict[str, str] | None = None, network: str | None = None) -> Guest:
+        """Every fork is alone on a network of its own, so that copies cannot reach each other either, unless they are of
+        one group and are tried together."""
+        if network is None:
+            network = self.cluster.network(f"{self.id}-{role}")
+            self.networks.append(network)
         machine = self.cluster.fork(point, network, f"{self.id}-{role}", self.disks, given)
         self.machines.append(machine)
         return Guest(self.cluster.client, machine)
@@ -185,17 +189,21 @@ class Job:
         self.begin("make")
         result, why = "interrupted", None
         try:
-            self._run()
-            result = "verified"
-        except Refused as said:
-            result, why = "refused", str(said)
-        except Inconclusive as said:
-            result, why = "inconclusive", str(said)
-        except virtax.VirtaxError as said:
-            result, why = "inconclusive", f"virtax: {type(said).__name__}: {said}"
+            result, why = self.attempt(self._run)
         finally:
             self.end(result, why)
         return self.journal
+
+    def attempt(self, step: Callable[[], None]) -> tuple[str, str | None]:
+        try:
+            step()
+        except Refused as said:
+            return "refused", str(said)
+        except Inconclusive as said:
+            return "inconclusive", str(said)
+        except virtax.VirtaxError as said:
+            return "inconclusive", f"virtax: {type(said).__name__}: {said}"
+        return "verified", None
 
     def end(self, result: str, why: str | None) -> None:
         """Signs what happened, however the job ended. The copy is released only when nobody-proof, reading the signed file
@@ -217,13 +225,20 @@ class Job:
         self.journal = ended
         self.write()
 
+    def revoke(self, why: str) -> None:
+        with (self.folder / "revoked").open("a", encoding="utf-8") as file:
+            file.write(self.id + "\n")
+        self.journal |= {"released": False, "result": "inconclusive", "why": why}
+        self.write()
+
     def rules(self) -> dict:
         return {
             "digest": self.policy.digest,
             "separate": self.policy.separate,
             "fields": [str(f) for f in self.policy.fields],
-            "credentials": len(self.policy.credentials),
+            "credentials": sum(not c.elsewhere for c in self.policy.credentials),
             "cache": self.policy.cache is not None,
+            "group": self.group,
             "health_check": evidence.file_digest(self.checks / self.policy.health),
             "bug_check": evidence.file_digest(self.checks / self.policy.bug),
         }
@@ -238,38 +253,54 @@ class Job:
         self.points.append(point.id)
         return detect.look(Postgres(self.fork(point, "reader"), self.policy), self.policy.detect or detect.KINDS)
 
+    def find(self) -> None:
+        self.source = self.cluster.find(self.policy.source)
+        self.before = self.look(self.source.id)
+
+    def capture(self, told: dict) -> None:
+        began = time.monotonic()
+        told["machine"] = self.source.id
+        self.point = self.cluster.capture(self.source.id, f"{self.id}-source")
+        self.points.append(self.point.id)
+        told["point"] = self.point.id
+        told["capture_seconds"] = round(time.monotonic() - began, 2)
+
+    def read(self) -> inventory.Read:
+        self.reader = self.fork(self.point, "reader")
+        if self.policy.cache:
+            self.reader.put("/run/nobody-clean", self.cleaner.read_bytes())
+        return inventory.read(self.reader, self.policy)
+
+    def judge(self, told: dict) -> None:
+        """Whether the policy is enough for what the source holds, and whether there is anything to show with a copy."""
+        reader, told["values"] = self.reader, self.listed.counts
+        self.never = list(self.listed.pairs)
+        if self.policy.detect:
+            known = {*map(str, self.policy.fields), *(str(c.column) for c in self.policy.credentials), *self.policy.reviewed}
+            found, told["not_looked_into"] = detect.look(Postgres(reader, self.policy), self.policy.detect)
+            told["detected"] = {f"{s.field}: {s.kind}": s.rows for s in found}
+            if missed := detect.unlisted(found, known):
+                raise Refused("columns look like personal data and are not in the policy: " + ", ".join(f"{s.field} ({s.kind}, {s.rows} rows)" for s in missed))
+        # The reader is thrown away, so the bug can be tried in it. Without it here, keeping it would prove nothing.
+        told["bug"] = self.script(reader, self.policy.bug, 90)
+        told["copys_credentials_refused"] = self.keys_fit(reader, self.listed, copy=False)
+        self.drop(reader)
+        if told["bug"] != "present":
+            raise Refused("the source does not show the bug")
+
     def _run(self) -> None:
         with self.stage("capture") as told:
-            source = self.cluster.find(self.policy.source)
-            told["machine"] = source.id
-            before = self.look(source.id)
-            began = time.monotonic()
-            point = self.cluster.capture(source.id, f"{self.id}-source")
-            self.points.append(point.id)
-            told["point"] = point.id
-            told["capture_seconds"] = round(time.monotonic() - began, 2)
-
+            self.find()
+            self.capture(told)
         with self.stage("inventory") as told:
-            reader = self.fork(point, "reader")
-            if self.policy.cache:
-                reader.put("/run/nobody-clean", self.cleaner.read_bytes())
-            listed = inventory.take(reader, self.policy)
-            told["values"] = listed.counts
-            values = listed.for_checker()
-            self.never = list(listed.pairs)
-            if self.policy.detect:
-                known = {*map(str, self.policy.fields), *(str(c.column) for c in self.policy.credentials), *self.policy.reviewed}
-                found, told["not_looked_into"] = detect.look(Postgres(reader, self.policy), self.policy.detect)
-                told["detected"] = {f"{s.field}: {s.kind}": s.rows for s in found}
-                if missed := detect.unlisted(found, known):
-                    raise Refused("columns look like personal data and are not in the policy: " + ", ".join(f"{s.field} ({s.kind}, {s.rows} rows)" for s in missed))
-            # The reader is thrown away, so the bug can be tried in it. Without it here, keeping it would prove nothing.
-            told["bug"] = self.script(reader, self.policy.bug, 90)
-            told["copys_credentials_refused"] = self.keys_fit(reader, listed, copy=False)
-            self.drop(reader)
-            if told["bug"] != "present":
-                raise Refused("the source does not show the bug")
+            [self.listed] = inventory.decide([self.read()])
+            self.judge(told)
+        self.make()
 
+    def make(self) -> None:
+        """From the captured source and the list of what must go, to a copy that every check has passed."""
+        source, before, point, listed = self.source, self.before, self.point, self.listed
+        values = listed.for_checker()
         with self.stage("seal") as told:
             copy = self.fork(point, "copy")
             told["machine"] = copy.machine

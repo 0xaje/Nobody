@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import evidence, library, policy, recover, release, report
+from . import evidence, group, library, policy, recover, release, report, serve
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -30,6 +30,7 @@ def arguments() -> argparse.Namespace:
     asked.add_argument("--jobs", type=Path, default=HOME / "jobs", help="where journals and proofs are kept")
     asked.add_argument("--inspector-image", default="docker.io/library/busybox:1.37-musl")
     asked.add_argument("--json", action="store_true", help="answer in JSON only")
+    asked.add_argument("--id", help=argparse.SUPPRESS)
     do = asked.add_subparsers(dest="do", required=True)
     make = do.add_parser("make", help="copy, clean, separate and check a machine")
     make.add_argument("source", nargs="?", help="the machine's name or id; the policy's unless given")
@@ -37,6 +38,8 @@ def arguments() -> argparse.Namespace:
     make.add_argument("--bug", type=Path, help="the script that says present or absent; the policy's unless given")
     make.add_argument("--leave", action="store_true", help="keep the job's machines, to look at a failure")
     make.add_argument("--replace", action="store_true", help="when the new copy is released, remove older ones of the same source and bug")
+    several = do.add_parser("together", help="copy connected machines at one moment, with the same invented people in each; all are released or none")
+    several.add_argument("policies", type=Path, nargs="+", help="a policy for each machine")
     proof = do.add_parser("proof", help="judge a proof by itself").add_subparsers(dest="proof", required=True).add_parser("verify")
     proof.add_argument("file", type=Path)
     proof.add_argument("--trust", type=Path, help="the public key to trust; this machine's own unless given")
@@ -53,6 +56,11 @@ def arguments() -> argparse.Namespace:
     give.add_argument("--trust", type=Path)
     revoke = do.add_parser("revoke", help="let a job's copy never be opened again")
     revoke.add_argument("job")
+    shut = do.add_parser("close", help="remove a machine that open made")
+    shut.add_argument("job", help="the job that open said")
+    web = do.add_parser("serve", help="the HTTP API and the web page, for this computer only")
+    web.add_argument("--policies", type=Path, required=True, help="the folder with the policies that may be used")
+    web.add_argument("--port", type=int, default=8765)
     do.add_parser("copies", help="list the verified copies that there are")
     do.add_parser("expire", help="remove copies whose time is over")
     do.add_parser("recover", help="remove what interrupted jobs left behind")
@@ -72,11 +80,15 @@ def new_job(client: virtax.Client, asked: policy.Policy, checks: Path, given: ar
         folder=given.jobs,
         signer=evidence.Signer(given.programs / "nobody-proof", given.key),
         say=(lambda line: print(line, file=sys.stderr, flush=True)),
+        **({"id": given.id} if given.id else {}),
     )
 
 
 def main() -> int:
     given = arguments()
+    if given.id and not serve.JOB.fullmatch(given.id):
+        print("--id is not a job's id", file=sys.stderr)
+        return 2
     trust = getattr(given, "trust", None) or given.key.with_name(given.key.name + ".pub")
     revoked, judge = given.jobs / "revoked", given.programs / "nobody-proof"
 
@@ -113,11 +125,33 @@ def main() -> int:
         answer(said | {"page": str(given.out)}, str(given.out))
         return 0
 
+    if given.do == "serve":
+        service = serve.Service(jobs=given.jobs, policies=given.policies, key=given.key, programs=given.programs, home=HOME)
+        server = serve.serve(service, given.port)
+        print(f"http://127.0.0.1:{server.server_address[1]}/\nThe token is in {HOME / 'api.token'}; {HOME / 'api-read.token'} can only read.", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        return 0
+
     with virtax.Client() as client:
         if given.do == "recover":
             done = recover.recover(Cluster(client), Checker(str(given.programs / "nobody-check")), Severer(given.programs / "nobody-sever"), given.jobs)
             answer(done, "\n".join(f"{job}: {'left: ' + ', '.join(left) if left else 'all removed'}" for job, left in done.items()) or "nothing to recover")
             return 1 if any(done.values()) else 0
+
+        if given.do == "close":
+            path = given.jobs / f"{given.job}.json"
+            told = json.loads(path.read_text(encoding="utf-8")) if serve.JOB.fullmatch(given.job) and path.exists() else {}
+            if told.get("what") != "open":
+                print(f"{given.job} is not a machine that open made", file=sys.stderr)
+                return 2
+            left = recover.remove(Cluster(client), given.job)
+            if not left:
+                path.write_text(json.dumps(told | {"result": "closed", "keeps": []}, indent=2) + "\n", encoding="utf-8")
+            answer({"closed": given.job, "left": left, "why": ", ".join(left)}, "closed" if not left else f"left: {', '.join(left)}")
+            return 1 if left else 0
 
         if given.do == "expire":
             over = library.expired(given.jobs)
@@ -141,8 +175,24 @@ def main() -> int:
             finally:
                 for left in helper.settle(keeps, "opened" if keeps else "refused"):
                     print(f"left behind: {left}", file=sys.stderr)
-            answer({"opened": guest.machine}, guest.machine)
+            answer({"opened": guest.machine, "job": helper.id}, guest.machine)
             return 0
+
+        if given.do == "together":
+            jobs = [new_job(client, policy.load(path), path.parent, given) for path in given.policies]
+            if len({job.policy.source for job in jobs}) < 2:
+                print("together needs policies of two machines or more", file=sys.stderr)
+                return 2
+            ended = group.run(jobs)
+            for job in jobs:
+                for left in job.settle([job.artifact["point"]] if job.journal["released"] else []):
+                    print(f"left behind: {left}", file=sys.stderr)
+            words = []
+            for job in jobs:
+                words += [f"{job.policy.source}: {job.journal['result'].upper()}" + (f": {job.journal['why']}" if "why" in job.journal else "")]
+                words += [f"  copy:  {job.artifact['point']}" if job.journal["released"] else "  not released", f"  proof: {job.proof}"]
+            answer({"jobs": [one | {"proof": str(job.proof)} for one, job in zip(ended, jobs)]}, "\n".join(words))
+            return 0 if all(e["released"] for e in ended) else 1 if any(e["result"] == "refused" for e in ended) else 3
 
         asked = policy.load(given.policy, given.source, getattr(given, "bug", None))
         job = new_job(client, asked, given.policy.parent, given)

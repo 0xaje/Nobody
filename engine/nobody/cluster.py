@@ -116,7 +116,7 @@ class Cluster:
                     else:
                         devices.append(virtax.BlockDevice(name=device.name, disk=disk))
                 case virtax.NetDevice():
-                    devices.append(virtax.NetDevice(name=device.name, network=network, egress=False))
+                    devices.append(virtax.NetDevice(name=device.name, network=network, egress=False, names=device.names))
         if boot is None:
             raise Refused("the point has no boot disk")
         start = virtax.FromPoint(point=point.id, disk=boot)

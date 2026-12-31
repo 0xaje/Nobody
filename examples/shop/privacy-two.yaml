@@ -1,0 +1,33 @@
+version: 1
+source: shop-two
+database: {kind: postgres, name: listmonk, user: listmonk}
+
+# What must not be in the copy.
+fields:
+  - subscribers.email
+  - subscribers.name
+  - subscribers.attribs.phone
+
+# Replaced everywhere they are, with what is made from them, so that the copy still works with its own new ones. Each is
+# then tried both ways: the copy's must fail on the source, and the source's on the copy.
+credentials:
+  - {name: database password, env: POSTGRES_PASSWORD, role: listmonk}
+  - {name: API token, file: /shop/api-token, hash: sha256, column: users.password, login: checks/login-token.sh}
+  - {name: owner's password, file: /shop/admin-password, hash: bcrypt, column: users.password, login: checks/login-owner.sh}
+  # The token of the other shop. It is tried there, and is the same made-up one here and there.
+  - {name: token of shop-prod, file: /shop/partner-token, elsewhere: true}
+
+checks:
+  health: checks/health.sh
+  bug: checks/bug.sh
+  # On one network with the other copies of the group.
+  together: checks/together.sh
+# The app's processes must be the very same ones after cleaning. The database's always must.
+keep: [/shop/listmonk]
+
+require: {unread_pages: 0, matches: 0, separate_from_source: true}
+# Looked for in every column of the database. One that is found and is not listed above stops the job.
+detect: [email, phone, card, name]
+# Looked at by a person: listmonk's own settings, as it is installed with them, and the names of its two accounts.
+reviewed: [campaigns.from_email, settings.value, settings.value.return_path, settings.value.username, users.name]
+expires_after: 24h
