@@ -4,13 +4,13 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. `killed.py` as a whole was started on the lab on 31 December, 18:25 Lagos time: its result is at the end of `~/last.log` there. If it says
-   PASSED, say so in `STATUS.md` (Recovery) and in the README.
-2. The second public run (53006780421) tests the newer code from nothing: see the repository's Actions page.
-3. The rest of `SPEC.md`: MySQL and SQLite, SDKs, CI, teams.
+1. MySQL: `engine/nobody/adapters/mysql.py` and `examples/desk` (`up.sh NAME mysql`, `privacy-mysql.yaml`) are written. Run a whole job on
+   the lab, mend what it shows, then record it in `STATUS.md`, `LIMITS.md` and `README.md`.
+2. Daily copies (`make --replace`, `expire`) have not been run on real virtax.
+3. The rest of `SPEC.md`: SDKs, CI, teams.
 4. The team's own steps are in `docs/SUBMIT.md`.
 
-Done with the final programs: ten runs in a row, `planted.py`, `proof.py`, the shop with Redis,
+Done with the final programs: ten runs in a row, `killed.py`, the help desk with SQLite, `planted.py`, `proof.py`, the shop with Redis,
 `source_gone.py`, `api.py`, `fix.py`, `guard.py`, two connected machines, and the first public run on GitHub.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.

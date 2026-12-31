@@ -158,7 +158,12 @@ class MySQL:
         return {"like an email or a phone": sorted(out)} if out else {}
 
     def pid(self) -> str:
-        return self.guest.must("finding the server", ["cat", self.ask("asking for the process", "SELECT @@pid_file")]).decode().strip()
+        """By its program, as the file that should have its number can be gone."""
+        command = 'for p in /proc/[0-9]*; do case $(readlink "$p/exe") in */mysqld | */mysqld" (deleted)") echo "${p#/proc/}" ;; esac; done'
+        found = self.guest.must("finding the server", ["sh", "-c", command + "; true"]).decode().split()
+        if len(found) != 1:
+            raise Refused(f"{len(found)} MySQL servers run in the machine, and this adapter needs one")
+        return found[0]
 
     def folder(self) -> str:
         return self.ask("asking for the data folder", "SELECT @@datadir")
@@ -178,9 +183,10 @@ class MySQL:
     # In forks that are thrown away.
 
     def accepts(self, address: str, role: str, password: str) -> bool:
-        """Signs in over the machine's own network address, where no socket lets anyone in by who they are."""
-        command = 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mysql --no-defaults -h "$0" -P "$1" -u "$2" -NBe "SELECT 1"'
-        done = self.guest.run(["sh", "-c", command, address, str(self.policy.port), role], password.encode() + b"\n", seconds=30)
+        """Signs in through the network, where no socket lets anyone in by who they are. Over the loopback one, as many a
+        server listens nowhere else, and MySQL asks for the password there too."""
+        command = 'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mysql --no-defaults -h 127.0.0.1 -P "$0" -u "$1" -NBe "SELECT 1"'
+        done = self.guest.run(["sh", "-c", command, str(self.policy.port), role], password.encode() + b"\n", seconds=30)
         if done.code == 0 and done.text.strip() == "1":
             return True
         if b"ERROR 1045" in done.errors:

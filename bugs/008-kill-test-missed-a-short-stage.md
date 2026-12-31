@@ -19,4 +19,4 @@
 
 **Test that proves it is solved:** `tests/live/killed.py` itself.
 
-**Status:** fixed; being repeated
+**Status:** solved

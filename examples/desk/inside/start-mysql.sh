@@ -4,7 +4,9 @@ set -euo pipefail
 cd /desk
 export DEBIAN_FRONTEND=noninteractive
 printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
-apt-get update -qq && apt-get install -y -qq --no-install-recommends mysql-server-8.0 python3 python3-pymysql python3-cryptography >/dev/null 2>&1
+get() { apt-get -o DPkg::Lock::Timeout=60 -o Acquire::Retries=3 -qq "$@" 2>&1 | tail -n 3 >apt.log || { cat apt.log >&2; return 1; }; }
+get update
+get install -y --no-install-recommends mysql-server-8.0 python3 python3-pymysql python3-cryptography
 printf '%s' "$DESK_TOKEN" >api-token; printf '%s' "$MYSQL_DESK" >mysql-password; printf '%s' "$MYSQL_ROOT" >mysql-root; chmod 600 api-token mysql-*
 mkdir -p /run/mysqld && chown mysql /run/mysqld
 setsid nohup mysqld --user=mysql --mysqlx=OFF --innodb-buffer-pool-size=128M >mysqld.log 2>&1 </dev/null &
