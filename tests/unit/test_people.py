@@ -45,6 +45,7 @@ def test_a_copy_waits_for_another_person(tmp_path):
         people.approve(tmp_path, job, GOOD, "ada")
     with pytest.raises(Refused, match="expired"):
         people.approve(tmp_path, job, GOOD | {"release": False, "why": ["expired"]}, "bob")
+    assert people.approved_by(proof, tmp_path) == []
     people.approve(tmp_path, job, GOOD, "bob")
     assert people.held(GOOD, proof, tmp_path) == GOOD | {"approved_by": ["bob"]}
     # The approval is for that very file, and gives nothing that nobody-proof does not.
@@ -111,3 +112,15 @@ def test_each_role_can_do_its_own_and_no_more_and_it_is_logged(tmp_path):
         assert all(hashlib.sha256(t.encode()).hexdigest() not in service.audit.path.read_text() and t not in service.audit.path.read_text() for t in tokens.values())
     finally:
         server.shutdown()
+
+
+def test_a_job_shows_whether_it_waits(tmp_path):
+    (jobs := tmp_path / "jobs").mkdir()
+    service = serve.Service(jobs=jobs, policies=Path("examples/shop"), key=tmp_path / "k", programs=tmp_path, home=tmp_path / "home", command=["false"])
+    copy(jobs)
+    copy(jobs, "job-aaaaaaaaaa", approval=False)
+    for job, asks in (("job-0123456789", True), ("job-aaaaaaaaaa", False)):
+        (jobs / f"{job}.json").write_text(json.dumps({"job": job, "person": "ada", "what": "make", "result": "verified", "released": True, "approval": asks}))
+    assert service.journal("job-0123456789")["approved_by"] == [] and "approved_by" not in service.journal("job-aaaaaaaaaa")
+    people.approve(jobs, "job-0123456789", GOOD, "bob")
+    assert service.journal("job-0123456789")["approved_by"] == ["bob"]

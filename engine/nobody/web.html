@@ -56,8 +56,9 @@ async function ask(method, path, body, more) {
 const json = async (...a) => (await ask(...a)).json();
 function enter() { sessionStorage.removeItem("token"); token = ""; $("enter").hidden = false; $("work").hidden = true; $("make").hidden = true; }
 const WORDS = { verified: "Verified: this copy may be used", refused: "Refused: nothing was released", inconclusive: "Inconclusive: nothing was released", interrupted: "Interrupted: nothing was released", running: "Working on it" };
-const word = j => j.removed ? "Removed: " + j.removed : j.what && j.what !== "make" ? ({ opened: "Opened", closed: "Closed and removed", looked: "Finished", running: "Working on it" }[j.result] || "Not opened: " + j.result) : j.result === "verified" && !j.released ? "Not released" : WORDS[j.result] || j.result;
-const kind = j => j.result === "verified" && j.released && !j.removed ? "good" : ["refused", "inconclusive", "interrupted"].includes(j.result) ? "bad" : "soft";
+const waits = j => j.what === "make" && j.released && !j.removed && j.approval && !(j.approved_by || []).length;
+const word = j => j.removed ? "Removed: " + j.removed : j.what && j.what !== "make" ? ({ opened: "Opened", closed: "Closed and removed", looked: "Finished", running: "Working on it" }[j.result] || "Not opened: " + j.result) : waits(j) ? "Verified, waiting for approval: another person than who made it has to approve this copy" : j.result === "verified" && !j.released ? "Not released" : WORDS[j.result] || j.result;
+const kind = j => waits(j) ? "soft" : j.result === "verified" && j.released && !j.removed ? "good" : ["refused", "inconclusive", "interrupted"].includes(j.result) ? "bad" : "soft";
 
 async function list() {
   const { jobs } = await json("GET", "/jobs");
@@ -84,6 +85,7 @@ async function show() {
   shown = now;
   const box = $("job"), stage = n => (j.stages || []).find(s => s.stage === n) || {};
   box.replaceChildren(el("p", j.job, "mono soft"), el("h2", word(j), kind(j)));
+  if (j.approved_by && j.approved_by.length) box.append(el("p", "Approved by " + j.approved_by.join(", "), "soft"));
   if (j.why) box.append(el("p", j.why, "bad"));
   const before = stage("before cleaning").memory, after = stage("check memory").memory, disks = stage("check disks").disks, bug = stage("test the bug").bug;
   if (before) {
@@ -105,7 +107,7 @@ async function show() {
     can("Save the signed file", async () => { const a = el("a"); a.href = URL.createObjectURL(await (await ask("GET", `/jobs/${j.job}/proof`)).blob()); a.download = j.job + ".proof"; a.click(); });
   }
   const live = j.what === "make" && j.released && !j.removed;
-  if (live && j.approval && may.includes("approve")) can("Approve", async () => { const a = await json("POST", `/jobs/${j.job}/approve`); say("Approved by " + a.person + "."); });
+  if (live && waits(j) && may.includes("approve")) can("Approve", async () => { const a = await json("POST", `/jobs/${j.job}/approve`); say("Approved by " + a.person + "."); shown = ""; });
   if (live && may.includes("open")) {
     can("Open the copy", async () => { say("Reading the whole copy again. This takes about half a minute."); const o = await json("POST", `/jobs/${j.job}/open`); say("Open, with no way out: " + o.opened); });
   }

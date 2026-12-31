@@ -113,13 +113,17 @@ def approve(jobs: Path, job: str, said: dict, person: str) -> dict:
     return one
 
 
+def approved_by(proof: Path, jobs: Path) -> list[str]:
+    digest, path = hashlib.sha256(proof.read_bytes()).hexdigest(), jobs / "approved"
+    given = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    return [one["person"] for one in given if one["proof"] == digest]
+
+
 def held(said: dict, proof: Path, jobs: Path) -> dict:
     """The answer of nobody-proof, and no release while a policy that asks for an approval has none."""
     if not said["release"] or not signed(proof)["policy"].get("approval"):
         return said
-    digest, path = hashlib.sha256(proof.read_bytes()).hexdigest(), jobs / "approved"
-    given = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
-    if by := [one["person"] for one in given if one["proof"] == digest]:
+    if by := approved_by(proof, jobs):
         return said | {"approved_by": by}
     return said | {"release": False, "why": [*said["why"], "nobody has approved it yet, and its policy asks for that"]}
 

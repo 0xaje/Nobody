@@ -82,7 +82,10 @@ class Service:
             raise Problem(404, "there is no such job")
         told = json.loads(path.read_text(encoding="utf-8"))
         out = {name: told[name] for name in SHOWN if name in told}
-        out["proof"] = (self.jobs / f"{job}.proof").exists()
+        proof = self.jobs / f"{job}.proof"
+        out["proof"] = proof.exists()
+        if out["proof"] and told.get("approval"):
+            out["approved_by"] = people.approved_by(proof, self.jobs)
         if told["result"] == "running" and not recover.running(told.get("by", {})):
             out["result"] = "interrupted"
         return out
