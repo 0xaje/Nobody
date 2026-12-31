@@ -17,7 +17,7 @@ from pathlib import Path
 
 import virtax
 
-from . import detect, evidence, inventory, record, recover, sever
+from . import detect, evidence, inventory, record, people, recover, sever
 from .adapters import Database, open_database
 from .adapters.redis import Redis
 from .check import Checker
@@ -168,6 +168,7 @@ class Job:
             "source": self.policy.source if self.policy else None,
             "began": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "by": recover.me(os.getpid()),
+            "person": people.me(),
             "result": "running",
             "released": False,
             "cleared": False,
@@ -239,6 +240,7 @@ class Job:
             "credentials": sum(not c.elsewhere for c in self.policy.credentials),
             "cache": self.policy.cache is not None,
             "group": self.group,
+            "approval": self.policy.approval,
             "health_check": evidence.file_digest(self.checks / self.policy.health),
             "bug_check": evidence.file_digest(self.checks / self.policy.bug),
         }

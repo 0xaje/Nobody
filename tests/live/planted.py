@@ -19,6 +19,7 @@ from nobody.cluster import Cluster
 from nobody.evidence import Signer
 from nobody.pipeline import Job
 from nobody.sever import Severer
+from nobody.turn import turn
 
 PLANTS = {
     # A program that has the value among its variables, and never does anything with it.
@@ -67,5 +68,8 @@ def refused(client: virtax.Client, path: Path, where: str) -> bool:
 
 if __name__ == "__main__":
     with virtax.Client() as client:
-        results = [refused(client, Path(sys.argv[1]), where) for where in sys.argv[2:] or PLANTS]
+        results = []
+        for where in sys.argv[2:] or PLANTS:
+            with turn():
+                results.append(refused(client, Path(sys.argv[1]), where))
     sys.exit(0 if all(results) else 1)

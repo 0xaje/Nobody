@@ -23,6 +23,8 @@ and forms below. It is not a promise that no personal data is left.
 - SQLite: one file, in UTF-8. Refused: tables WITHOUT ROWID, rows longer than a page in a listed table, virtual tables such as
   full-text indexes, page checksums and encryption, an open transaction. Names of deleted people are found while their table still
   has the page they were on; their emails and phones wherever they are in the file or its log. Tried on a small app of our own.
+- Each job restarts virtax's worker once, near its end. Machines go on running, but what asks the worker for something in those
+  seconds fails, such as a `vx machine exec` of somebody else. Nobody's own commands wait for each other.
 - MySQL 8.0.30 or newer with InnoDB, not MariaDB. Refused: an open transaction, compressed, encrypted or partitioned tables,
   full-text indexes, histograms, indexes of expressions, rows longer than 7,000 bytes, a buffer pool over 1 GiB. Emails and phones
   of deleted people are looked for in the server's own memory and files. Their names are only cleared away with old pages, and

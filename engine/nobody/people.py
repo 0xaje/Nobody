@@ -1,0 +1,156 @@
+"""Who may do what through the API, which copies a second person has approved, and a log of what was done.
+
+The roles hold for the API. Whoever can run the command on the machine, or change its files, is not held by them: that is
+the administrator of the machine, as THREAT-MODEL.md says.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from .errors import Refused
+from .release import signed
+
+ROLES: dict[str, frozenset[str]] = {
+    "auditor": frozenset({"read", "audit"}),
+    "developer": frozenset({"read", "open"}),
+    "operator": frozenset({"read", "open", "make"}),
+    "reviewer": frozenset({"read", "approve", "revoke"}),
+    "security": frozenset({"read", "audit", "revoke"}),
+    "admin": frozenset({"read", "audit", "open", "make", "approve", "revoke"}),
+}
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
+
+
+@dataclass(frozen=True)
+class Person:
+    name: str
+    role: str
+    digest: str
+    """Of the token, which is shown once and kept nowhere."""
+    until: int | None = None
+
+    def may(self, right: str) -> bool:
+        return right in ROLES[self.role]
+
+
+@contextmanager
+def _alone(path: Path) -> Iterator[None]:
+    """One writer at a time, also between programs."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with os.fdopen(os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def me() -> str:
+    """The person the API acts for, or the user who runs the command."""
+    return os.environ.get("NOBODY_PERSON") or getpass.getuser()
+
+
+class People:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def all(self) -> list[Person]:
+        return [Person(**one) for one in json.loads(self.path.read_text(encoding="utf-8"))] if self.path.exists() else []
+
+    def _write(self, everyone: list[Person]) -> None:
+        new = self.path.with_suffix(".new")
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as file:
+            json.dump([asdict(p) for p in everyone], file, indent=2)
+        new.replace(self.path)
+
+    def add(self, name: str, role: str, days: int | None = None) -> str:
+        """Returns the token. This is the only time that it is anywhere."""
+        if not NAME.fullmatch(name) or role not in ROLES or (days is not None and days < 1):
+            raise Refused("a name has letters, digits and . _ -, a role is one of " + ", ".join(ROLES) + ", and days are 1 or more")
+        given = secrets.token_urlsafe(32)
+        with _alone(self.path):
+            everyone = self.all()
+            if any(p.name == name for p in everyone):
+                raise Refused(f"there is already somebody called {name}")
+            until = int(time.time()) + days * 86400 if days else None
+            self._write([*everyone, Person(name, role, hashlib.sha256(given.encode()).hexdigest(), until)])
+        return given
+
+    def remove(self, name: str) -> None:
+        with _alone(self.path):
+            everyone = self.all()
+            if all(p.name != name for p in everyone):
+                raise Refused(f"there is nobody called {name}")
+            self._write([p for p in everyone if p.name != name])
+
+    def who(self, token: str) -> Person | None:
+        """Read again each time, so that who was removed is out at once."""
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        return next((p for p in self.all() if hmac.compare_digest(p.digest, digest) and (p.until is None or time.time() < p.until)), None)
+
+
+def approve(jobs: Path, job: str, said: dict, person: str) -> dict:
+    """For this very signed file. Not by who had the copy made."""
+    proof = jobs / f"{job}.proof"
+    if not said["release"]:
+        raise Refused("there is nothing to approve: " + "; ".join(said["why"]))
+    maker = json.loads((jobs / f"{job}.json").read_text(encoding="utf-8")).get("person")
+    if not maker or maker == person:
+        raise Refused(f"another person has to approve this: {person} had it made" if maker else "it is not known who had this copy made")
+    one = {"job": job, "proof": hashlib.sha256(proof.read_bytes()).hexdigest(), "person": person, "at": int(time.time())}
+    with _alone(jobs / "approved"), (jobs / "approved").open("a", encoding="utf-8") as file:
+        file.write(json.dumps(one) + "\n")
+    return one
+
+
+def held(said: dict, proof: Path, jobs: Path) -> dict:
+    """The answer of nobody-proof, and no release while a policy that asks for an approval has none."""
+    if not said["release"] or not signed(proof)["policy"].get("approval"):
+        return said
+    digest, path = hashlib.sha256(proof.read_bytes()).hexdigest(), jobs / "approved"
+    given = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    if by := [one["person"] for one in given if one["proof"] == digest]:
+        return said | {"approved_by": by}
+    return said | {"release": False, "why": [*said["why"], "nobody has approved it yet, and its policy asks for that"]}
+
+
+class Audit:
+    """One line for each thing done, with the digest of the line before, so that a line changed or taken out shows. Lines cut
+    off at the end do not show by themselves: compare the last digest with one that was noted elsewhere."""
+
+    START = "0" * 64
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def write(self, person: str, did: str, to: str, came: str) -> None:
+        with _alone(self.path):
+            lines = self.path.read_bytes().splitlines() if self.path.exists() else []
+            before = hashlib.sha256(lines[-1]).hexdigest() if lines else self.START
+            line = json.dumps({"at": int(time.time()), "person": person, "did": did, "to": to, "came": came, "before": before})
+            with os.fdopen(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "w", encoding="utf-8") as file:
+                file.write(line + "\n")
+
+    def read(self) -> dict:
+        lines = self.path.read_bytes().splitlines() if self.path.exists() else []
+        out, before, broken = [], self.START, None
+        for number, line in enumerate(lines, 1):
+            try:
+                one = json.loads(line)
+                good = one.pop("before") == before
+            except (ValueError, KeyError, AttributeError, TypeError):
+                one, good = {}, False
+            broken = broken or (None if good else number)
+            out.append(one)
+            before = hashlib.sha256(line).hexdigest()
+        return {"whole": broken is None, "broken_at": broken, "last": before, "entries": out}

@@ -13,12 +13,13 @@ from pathlib import Path
 
 import virtax
 
-from . import evidence, group, library, policy, recover, release, report, serve
+from . import evidence, group, library, people, policy, recover, release, report, serve
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
 from .pipeline import Job
 from .sever import Severer
+from .turn import turn
 
 HOME = Path(os.environ.get("NOBODY_HOME", Path.home() / ".nobody"))
 
@@ -58,6 +59,16 @@ def arguments() -> argparse.Namespace:
     revoke.add_argument("job")
     shut = do.add_parser("close", help="remove a machine that open made")
     shut.add_argument("job", help="the job that open said")
+    yes = do.add_parser("approve", help="let a verified copy be opened, when its policy asks for another person's approval")
+    yes.add_argument("job")
+    who = do.add_parser("person", help="who may use the API, and as what").add_subparsers(dest="person", required=True)
+    who.add_parser("list")
+    new = who.add_parser("add", help="shows the person's token, once")
+    new.add_argument("name")
+    new.add_argument("--role", choices=list(people.ROLES), required=True)
+    new.add_argument("--days", type=int, help="the token ends after so many days")
+    who.add_parser("remove").add_argument("name")
+    do.add_parser("audit", help="what was done, and whether the log is whole")
     web = do.add_parser("serve", help="the HTTP API and the web page, for this computer only")
     web.add_argument("--policies", type=Path, required=True, help="the folder with the policies that may be used")
     web.add_argument("--port", type=int, default=8765)
@@ -95,6 +106,40 @@ def main() -> int:
     def answer(what: dict, words: str) -> None:
         print(json.dumps(what, indent=2) if given.json else words)
 
+    audit = people.Audit(HOME / "audit.log")
+    if given.do == "audit":
+        told = audit.read()
+        lines = [f"{report.when(e['at'])}  {e['person']:16} {e['did']:8} {e['to']}  {e['came']}" if e else "a line that cannot be read" for e in told["entries"]]
+        answer(told, "\n".join([*lines, f"whole, last digest {told['last']}" if told["whole"] else f"CHANGED at line {told['broken_at']}"]))
+        return 0 if told["whole"] else 1
+
+    if given.do in ("person", "approve"):
+        everyone = people.People(HOME / "people.json")
+        try:
+            if given.do == "approve":
+                file = given.jobs / f"{given.job}.proof"
+                if not serve.JOB.fullmatch(given.job) or not file.exists():
+                    print(f"no copy is called {given.job}", file=sys.stderr)
+                    return 2
+                one = people.approve(given.jobs, given.job, evidence.verify(judge, file, trust, revoked), people.me())
+                answer(one, f"approved by {one['person']}: {given.job}")
+            elif given.person == "list":
+                there = [{"name": p.name, "role": p.role, "until": p.until} for p in everyone.all()]
+                answer({"people": there}, "\n".join(f"{p['name']:20} {p['role']:10} {'until ' + report.when(p['until']) if p['until'] else ''}" for p in there) or "nobody yet")
+            elif given.person == "add":
+                token = everyone.add(given.name, given.role, given.days)
+                answer({"name": given.name, "role": given.role, "token": token}, f"The token of {given.name}, shown only now:\n{token}")
+            else:
+                everyone.remove(given.name)
+                answer({"removed": given.name}, f"removed: {given.name}")
+        except Refused as why:
+            answer({"why": str(why)}, f"refused: {why}")
+            return 1
+        # What comes through the API is logged there, with how it ended.
+        if "NOBODY_PERSON" not in os.environ and (given.do == "approve" or given.person != "list"):
+            audit.write(people.me(), given.do if given.do == "approve" else f"{given.person} person", given.job if given.do == "approve" else given.name, "done")
+        return 0
+
     if given.do == "revoke":
         if not (given.jobs / f"{given.job}.json").exists():
             print(f"no job is called {given.job}", file=sys.stderr)
@@ -112,6 +157,7 @@ def main() -> int:
 
     if given.do == "proof":
         said = evidence.verify(judge, given.file, trust, revoked, *(("--policy", policy.load(given.policy).digest) if given.policy else ()))
+        said = people.held(said, given.file, given.jobs)
         words = "genuine" if said["genuine"] else "NOT GENUINE"
         answer(said, "\n".join([f"{words}, {'release allowed' if said['release'] else 'no release'}", *said["why"]]))
         return 0 if said["release"] else 3 if said["genuine"] else 1
@@ -135,7 +181,7 @@ def main() -> int:
             pass
         return 0
 
-    with virtax.Client() as client:
+    with turn(), virtax.Client() as client:
         if given.do == "recover":
             done = recover.recover(Cluster(client), Checker(str(given.programs / "nobody-check")), Severer(given.programs / "nobody-sever"), given.jobs)
             answer(done, "\n".join(f"{job}: {'left: ' + ', '.join(left) if left else 'all removed'}" for job, left in done.items()) or "nothing to recover")
@@ -161,7 +207,7 @@ def main() -> int:
             return 0
 
         if given.do == "open":
-            said = evidence.verify(judge, given.file, trust, revoked)
+            said = people.held(evidence.verify(judge, given.file, trust, revoked), given.file, given.jobs)
             # A job only for its way of making a sealed helper, and of removing it.
             helper = new_job(client, None, Path(), given)
             helper.begin("open")

@@ -2,7 +2,8 @@
 and all that is shown is read from the journals and signed files that it writes.
 
 It listens on this computer only. Policies are files in one folder: nobody can send a policy or a script, as a policy's
-scripts run in copies. Two tokens, made at the first start: one for everything, and one that can only read.
+scripts run in copies. Two tokens, made at the first start: one for everything, and one that can only read. Each person can have
+one of their own, with a role (people.py). What is asked for beside reading goes into the audit log, also when it is refused.
 """
 
 from __future__ import annotations
@@ -21,10 +22,10 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import evidence, policy, recover, release, report
+from . import evidence, people, policy, recover, release, report
 
 JOB = re.compile(r"job-[0-9a-f]{10}")
-SHOWN = ("job", "what", "source", "group", "began", "result", "why", "released", "removed", "cleared", "stages")
+SHOWN = ("job", "person", "what", "source", "group", "began", "result", "why", "released", "removed", "cleared", "stages")
 
 
 class Problem(Exception):
@@ -47,12 +48,20 @@ class Service:
         self.jobs, self.policies, self.key, self.programs = jobs, policies, key, programs
         self.command = command or [sys.executable, "-m", "nobody", "--json", "--programs", str(programs), "--key", str(key), "--jobs", str(jobs)]
         self.all, self.read = token(home / "api.token"), token(home / "api-read.token")
+        self.people, self.audit = people.People(home / "people.json"), people.Audit(home / "audit.log")
+        self.asks = threading.local()
         self.lock = threading.Lock()
         self.running: dict[str, subprocess.Popen] = {}
 
-    def may(self, given: str, change: bool) -> bool:
-        ok = hmac.compare_digest(given.encode(), self.all.encode())
-        return ok or (not change and hmac.compare_digest(given.encode(), self.read.encode()))
+    def who(self, given: str) -> people.Person | None:
+        for own, name, role in ((self.all, "api.token", "admin"), (self.read, "api-read.token", "auditor")):
+            if hmac.compare_digest(given.encode(), own.encode()):
+                return people.Person(name, role, "")
+        return self.people.who(given)
+
+    def env(self) -> dict[str, str]:
+        """The command knows for whom it acts."""
+        return os.environ | {"NOBODY_PERSON": self.asks.person.name}
 
     # What there is.
 
@@ -96,7 +105,8 @@ class Service:
         file = self.jobs / f"{job}.proof"
         if not file.exists():
             raise Problem(404, "this job has no signed file")
-        return file, evidence.verify(self.programs / "nobody-proof", file, self.key.with_name(self.key.name + ".pub"), self.jobs / "revoked")
+        said = evidence.verify(self.programs / "nobody-proof", file, self.key.with_name(self.key.name + ".pub"), self.jobs / "revoked")
+        return file, people.held(said, file, self.jobs)
 
     def page(self, job: str) -> str:
         file, said = self.judged(job)
@@ -108,7 +118,7 @@ class Service:
 
     def start(self, *what: str, name: str) -> None:
         with (self.jobs / f"{name}.log").open("wb") as log:
-            self.running[name] = subprocess.Popen([*self.command, *what], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            self.running[name] = subprocess.Popen([*self.command, *what], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=self.env())
 
     def busy(self) -> str | None:
         # poll() also lets go of a program that ended. One that never came to a journal is kept, to say why.
@@ -143,6 +153,10 @@ class Service:
             self.start("recover", name=f"{job}-recover")
         return {"job": job, "result": "interrupted"}
 
+    def approve(self, job: str) -> dict:
+        self.judged(job)
+        return self.now("approve", job)
+
     def revoke(self, job: str) -> dict:
         self.journal(job)
         return self.now("revoke", job)
@@ -158,7 +172,7 @@ class Service:
         return self.now("close", job)
 
     def now(self, *what: str) -> dict:
-        done = subprocess.run([*self.command, *what], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300)
+        done = subprocess.run([*self.command, *what], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300, env=self.env())
         try:
             told = json.loads(done.stdout)
         except ValueError:
@@ -168,26 +182,28 @@ class Service:
         return told
 
 
-ROUTES: list[tuple[str, str, bool, str, Callable]] = [
-    ("GET", "/v1/policies", False, "The policies in the service's folder", lambda s, m, b, k: (200, {"policies": s.rules()})),
-    ("GET", "/v1/jobs", False, "Every job, newest first", lambda s, m, b, k: (200, {"jobs": s.list()})),
-    ("POST", "/v1/jobs", True, "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k)),
-    ("GET", "/v1/jobs/{job}", False, "One job with its stages, while it runs too", lambda s, m, b, k: (200, s.journal(m))),
-    ("DELETE", "/v1/jobs/{job}", True, "Stop a running job and clear up after it", lambda s, m, b, k: (202, s.cancel(m))),
-    ("GET", "/v1/jobs/{job}/verify", False, "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(m)[1])),
-    ("GET", "/v1/jobs/{job}/proof", False, "The signed file", lambda s, m, b, k: (200, s.judged(m)[0].read_bytes())),
-    ("GET", "/v1/jobs/{job}/report", False, "A page made from the signed file", lambda s, m, b, k: (200, s.page(m))),
-    ("POST", "/v1/jobs/{job}/open", True, "Read the copy again and start a sealed machine from it", lambda s, m, b, k: (200, s.open(m))),
-    ("POST", "/v1/jobs/{job}/close", True, "Remove the machine that an open made", lambda s, m, b, k: (200, s.close(m))),
-    ("POST", "/v1/jobs/{job}/revoke", True, "Let the copy never be opened again", lambda s, m, b, k: (200, s.revoke(m))),
+ROUTES: list[tuple[str, str, str, str, Callable]] = [
+    ("GET", "/v1/policies", "read", "The policies in the service's folder", lambda s, m, b, k: (200, {"policies": s.rules()})),
+    ("GET", "/v1/jobs", "read", "Every job, newest first", lambda s, m, b, k: (200, {"jobs": s.list()})),
+    ("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k)),
+    ("GET", "/v1/jobs/{job}", "read", "One job with its stages, while it runs too", lambda s, m, b, k: (200, s.journal(m))),
+    ("DELETE", "/v1/jobs/{job}", "make", "Stop a running job and clear up after it", lambda s, m, b, k: (202, s.cancel(m))),
+    ("GET", "/v1/jobs/{job}/verify", "read", "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(m)[1])),
+    ("GET", "/v1/jobs/{job}/proof", "read", "The signed file", lambda s, m, b, k: (200, s.judged(m)[0].read_bytes())),
+    ("GET", "/v1/jobs/{job}/report", "read", "A page made from the signed file", lambda s, m, b, k: (200, s.page(m))),
+    ("POST", "/v1/jobs/{job}/open", "open", "Read the copy again and start a sealed machine from it", lambda s, m, b, k: (200, s.open(m))),
+    ("POST", "/v1/jobs/{job}/close", "open", "Remove the machine that an open made", lambda s, m, b, k: (200, s.close(m))),
+    ("POST", "/v1/jobs/{job}/approve", "approve", "Let the copy be opened, when its policy asks for another person's approval", lambda s, m, b, k: (200, s.approve(m))),
+    ("GET", "/v1/audit", "audit", "What was done, by whom, and whether the log is whole", lambda s, m, b, k: (200, s.audit.read())),
+    ("POST", "/v1/jobs/{job}/revoke", "revoke", "Let the copy never be opened again", lambda s, m, b, k: (200, s.revoke(m))),
 ]
 
 
 def openapi() -> dict:
     paths: dict = {}
-    for method, path, change, what, _ in ROUTES:
+    for method, path, right, what, _ in ROUTES:
         one = {"summary": what, "security": [{"token": []}], "responses": {"200": {"description": "Done"}, "default": {"description": 'What went wrong: {"error": "..."}'}}}
-        one["description"] = "Needs the full token" if change else "The reading token is enough"
+        one["description"] = "For the roles " + ", ".join(role for role, rights in people.ROLES.items() if right in rights)
         if "{job}" in path:
             one["parameters"] = [{"name": "job", "in": "path", "required": True, "schema": {"type": "string", "pattern": f"^{JOB.pattern}$"}}]
         if (method, path) == ("POST", "/v1/jobs"):
@@ -235,22 +251,36 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                 return self.answer(200, web.decode())
             if self.command == "GET" and path == "/v1/openapi.json":
                 return self.answer(200, openapi())
-            for method, form, change, _, do in ROUTES:
+            for method, form, right, _, do in ROUTES:
                 met = re.fullmatch(re.escape(form).replace(r"\{job\}", "([^/]+)"), path)
                 if not met or method != self.command:
                     continue
                 kind, _, given = (self.headers.get("Authorization") or "").partition(" ")
-                if kind != "Bearer" or not service.may(given, False):
+                person = service.who(given) if kind == "Bearer" else None
+                if not person:
                     raise Problem(401, "a token is needed")
-                if not service.may(given, change):
-                    raise Problem(403, "this token can only read")
+                service.asks.person, job = person, met[1] if met.groups() else ""
+                if right in ("read", "audit") and person.may(right):
+                    return self.answer(*do(service, job, {}, None))
+                did = "cancel" if method == "DELETE" else form.rpartition("/")[2] if "/{job}/" in form else right
+                to, came = job if JOB.fullmatch(job) else "", "failed"
                 try:
-                    body = json.loads(raw) if raw else {}
-                except ValueError:
-                    raise Problem(400, "the body is not JSON") from None
-                if not isinstance(body, dict):
-                    raise Problem(400, "the body is not an object")
-                return self.answer(*do(service, met[1] if met.groups() else "", body, self.headers.get("Idempotency-Key")))
+                    if not person.may(right):
+                        raise Problem(403, f"the role {person.role} may not do this")
+                    try:
+                        body = json.loads(raw) if raw else {}
+                    except ValueError:
+                        raise Problem(400, "the body is not JSON") from None
+                    if not isinstance(body, dict):
+                        raise Problem(400, "the body is not an object")
+                    code, said = do(service, job, body, self.headers.get("Idempotency-Key"))
+                    to, came = to or said.get("job", ""), "done"
+                except Problem as why:
+                    came = f"refused: {why}"[:200]
+                    raise
+                finally:
+                    service.audit.write(person.name, did, to, came)
+                return self.answer(code, said)
             raise Problem(404, "there is nothing here")
 
         def do_GET(self) -> None:

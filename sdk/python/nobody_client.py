@@ -97,5 +97,12 @@ class Nobody:
     def close(self, job: str) -> dict:
         return json.loads(self._ask("POST", self._job(job, "/close")))
 
+    def approve(self, job: str) -> dict:
+        """By another person than who had the copy made."""
+        return json.loads(self._ask("POST", self._job(job, "/approve")))
+
+    def audit(self) -> dict:
+        return json.loads(self._ask("GET", "/v1/audit"))
+
     def revoke(self, job: str) -> dict:
         return json.loads(self._ask("POST", self._job(job, "/revoke")))

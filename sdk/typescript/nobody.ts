@@ -93,6 +93,13 @@ export class Nobody {
   async close(job: string): Promise<{ closed: string; left: string[] }> {
     return this.#json("POST", this.#job(job, "/close"));
   }
+  /** By another person than who had the copy made. */
+  async approve(job: string): Promise<{ job: string; person: string; at: number }> {
+    return this.#json("POST", this.#job(job, "/approve"));
+  }
+  async audit(): Promise<{ whole: boolean; broken_at: number | null; last: string; entries: { at: number; person: string; did: string; to: string; came: string }[] }> {
+    return this.#json("GET", "/v1/audit");
+  }
   async revoke(job: string): Promise<{ revoked: string }> {
     return this.#json("POST", this.#job(job, "/revoke"));
   }
