@@ -4,13 +4,12 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. MySQL: `engine/nobody/adapters/mysql.py` and `examples/desk` (`up.sh NAME mysql`, `privacy-mysql.yaml`) are written. Run a whole job on
-   the lab, mend what it shows, then record it in `STATUS.md`, `LIMITS.md` and `README.md`.
-2. Daily copies (`make --replace`, `expire`) have not been run on real virtax.
+1. Daily copies (`make --replace`, `expire`): `tests/live/daily.py` is written; its result on the lab is in `~/daily.log`.
+2. MySQL and SQLite have not been through `planted.py` and `proof.py`.
 3. The rest of `SPEC.md`: SDKs, CI, teams.
 4. The team's own steps are in `docs/SUBMIT.md`.
 
-Done with the final programs: ten runs in a row, `killed.py`, the help desk with SQLite, `planted.py`, `proof.py`, the shop with Redis,
+Done with the final programs: ten runs in a row, `killed.py`, the help desk with SQLite and with MySQL, `planted.py`, `proof.py`, the shop with Redis,
 `source_gone.py`, `api.py`, `fix.py`, `guard.py`, two connected machines, and the first public run on GitHub.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.

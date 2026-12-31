@@ -81,8 +81,10 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
   live state; the same broken file brings it back; with the fix, it does not. All without a customer.
 - **Two connected machines** copied together (`nobody together`): both verified ([1](results/together-shop-prod.proof),
   [2](results/together-shop-two.proof)). Each customer is the same invented person on both, and the copies find each other again.
+- **An app with MySQL 8.0:** [verified](results/mysql.proof). The same help desk: 15,948 matches in memory before, 0 after, and 0 on
+  disk. Every page's checksum and every index of its tables is right afterwards, and the bug is still there.
 - **Killed at each of its stages:** nothing was ever released, the copy had no way out, and production was unchanged.
-  `nobody recover` first left things behind in 3 cases ([bugs 005 and 006](bugs/README.md)). Fixed, and those 3 pass.
+  `nobody recover` first left things behind in 3 cases ([bugs 005 and 006](bugs/README.md)). Fixed, and all stages pass.
 - **A real value put back after cleaning,** in memory or on disk: refused, by the check that should see it.
 - **Production and every other machine and point deleted:** the copy still ran, with its bug, 0 matches and none of production's memory layers.
 - **The signed file attacked:** any changed byte, an expired, revoked or other policy's file, or one signed for other memory,
@@ -95,7 +97,7 @@ Each has its test in [`tests/live`](tests/live).
 
 ## Limits
 
-One real example app, with Postgres and with or without Redis, one small one of our own with SQLite, one virtax worker, x86-64. Only listed values are looked for, in the forms named in
+One real example app, with Postgres and with or without Redis, one small one of our own with SQLite or MySQL, one virtax worker, x86-64. Only listed values are looked for, in the forms named in
 [LIMITS.md](LIMITS.md), and not inside compressed or encrypted data. The signature shows that the result was not changed, not
 that the check was right. Much of [the plan](SPEC.md) is not built yet: other databases, teams, SDKs and more. [STATUS.md](STATUS.md) has the true state of every part.
 
