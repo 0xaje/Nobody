@@ -49,6 +49,9 @@ class Nobody:
             raise ValueError("not the name of a job")
         return f"/v1/jobs/{job}{rest}"
 
+    def me(self) -> dict:
+        return json.loads(self._ask("GET", "/v1/me"))
+
     def policies(self) -> list[dict]:
         return json.loads(self._ask("GET", "/v1/policies"))["policies"]
 

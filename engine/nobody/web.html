@@ -42,7 +42,7 @@ tr.running td{font-weight:600}iframe{width:100%;height:80vh;border:1px solid var
 "use strict";
 const $ = id => document.getElementById(id);
 // The token comes behind the #, which no browser sends to a server, and is then taken out of the address.
-let token = location.hash.slice(1) || sessionStorage.getItem("token") || "", chosen = null, last = "";
+let token = location.hash.slice(1) || sessionStorage.getItem("token") || "", chosen = null, last = "", may = [];
 if (location.hash) history.replaceState(null, "", "/");
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const say = (text, bad) => { $("said").textContent = text; $("said").className = bad ? "bad" : "soft"; };
@@ -104,12 +104,16 @@ async function show() {
     can("Verify the signed file", async () => { const v = await json("GET", `/jobs/${j.job}/verify`); say(v.genuine ? (v.release ? "Genuine, and it allows a release." : "Genuine, but no release: " + v.why.join("; ")) : "Not genuine: " + v.why.join("; "), !v.release); });
     can("Save the signed file", async () => { const a = el("a"); a.href = URL.createObjectURL(await (await ask("GET", `/jobs/${j.job}/proof`)).blob()); a.download = j.job + ".proof"; a.click(); });
   }
-  if (j.what === "make" && j.released && !j.removed) {
+  const live = j.what === "make" && j.released && !j.removed;
+  if (live && j.approval && may.includes("approve")) can("Approve", async () => { const a = await json("POST", `/jobs/${j.job}/approve`); say("Approved by " + a.person + "."); });
+  if (live && may.includes("open")) {
     can("Open the copy", async () => { say("Reading the whole copy again. This takes about half a minute."); const o = await json("POST", `/jobs/${j.job}/open`); say("Open, with no way out: " + o.opened); });
+  }
+  if (live && may.includes("revoke")) {
     can("Revoke", async () => { if (confirm("This copy can then never be opened again. Revoke it?")) { await json("POST", `/jobs/${j.job}/revoke`); say("Revoked."); shown = ""; } });
   }
-  if (j.what === "open" && j.result === "opened") can("Close and remove", async () => { await json("POST", `/jobs/${j.job}/close`); say("Removed."); });
-  if (j.what === "make" && j.result === "running") can("Stop", async () => { if (confirm("Stop this job and remove what it made?")) { await json("DELETE", "/jobs/" + j.job); say("Stopped. Its machines are being removed."); } });
+  if (j.what === "open" && j.result === "opened" && may.includes("open")) can("Close and remove", async () => { await json("POST", `/jobs/${j.job}/close`); say("Removed."); });
+  if (j.what === "make" && j.result === "running" && may.includes("make")) can("Stop", async () => { if (confirm("Stop this job and remove what it made?")) { await json("DELETE", "/jobs/" + j.job); say("Stopped. Its machines are being removed."); } });
   box.append(does);
   if (j.stages && j.stages.length) {
     const t = el("table"); t.append(...j.stages.map(s => { const r = el("tr", undefined, s.state); r.append(el("td", s.stage), el("td", s.state, s.state === "done" ? "good" : s.state === "failed" ? "bad" : "soft"), el("td", s.seconds === undefined ? "" : s.seconds.toFixed(1) + " s")); return r; }));
@@ -127,10 +131,11 @@ $("enter").onsubmit = e => { e.preventDefault(); token = $("token").value.trim()
 async function begin() {
   if (!token) return enter();
   try {
+    may = (await json("GET", "/me")).may;
     const { policies } = await json("GET", "/policies");
     sessionStorage.setItem("token", token);
     $("policy").replaceChildren(...policies.map(p => { const o = el("option", p.wrong ? p.name + " (wrong: " + p.wrong + ")" : `${p.source} (${p.name}.yaml)`); o.value = p.name; o.disabled = !!p.wrong; return o; }));
-    $("enter").hidden = true; $("work").hidden = false; $("make").hidden = false; say(""); tick();
+    $("enter").hidden = true; $("work").hidden = false; $("make").hidden = !may.includes("make"); say(""); tick();
   } catch (e) { say(e.message, true); }
 }
 begin(); setInterval(tick, 1500);

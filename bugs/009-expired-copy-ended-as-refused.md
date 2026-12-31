@@ -19,4 +19,4 @@
 
 **Test that proves it is solved:** `tests/unit/test_evidence.py`, and `tests/live/daily.py`.
 
-**Status:** fixed; being repeated
+**Status:** solved

@@ -47,6 +47,9 @@ export class Nobody {
     return `/v1/jobs/${job}${rest}`;
   }
 
+  async me(): Promise<{ name: string; role: string; until: number | null; may: string[] }> {
+    return this.#json("GET", "/v1/me");
+  }
   async policies(): Promise<Policy[]> {
     return (await this.#json<{ policies: Policy[] }>("GET", "/v1/policies")).policies;
   }

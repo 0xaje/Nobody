@@ -18,6 +18,7 @@
 | The old value lies in a layer under a newer one | Memory is merged into one layer and the disk written anew, and both are read again after that |
 | The checks pass, and the copy is then changed | The signed file has a digest of the memory, the disks and the configuration. `nobody open` reads them again before it gives a machine out |
 | The signed file is changed | Any changed byte breaks the signature |
+| Somebody gives themselves a copy | A policy can ask for approval by another person. The API holds to it; whoever is administrator of the machine can go around it |
 | An old or withdrawn copy is used | The file has an end date, and `nobody revoke` stops it |
 | Nobody crashes | No signed file exists until the end, and nothing is released without one. The copy stays sealed. `nobody recover` removes it |
 | The list of real values leaks | It lives in the engine's memory, and goes into the copy only in a box sealed for the cleaner's one run. It is never written to a file, a log or the signed file |

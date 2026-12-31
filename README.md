@@ -42,6 +42,7 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
 | `nobody revoke JOB`, `nobody recover` | withdraws a copy; clears up after a crash |
 | `nobody make ... --replace`, `nobody expire` | [a fresh copy every day](examples/daily.md): the last good one stays until the next has passed |
 | `nobody serve --policies DIR` | an HTTP API and a web page on this computer, that run these same commands. [SDKs](sdk/README.md) for Python, TypeScript and Rust |
+| `nobody person add NAME --role ROLE`, `nobody approve JOB`, `nobody audit` | roles for the API, approval by a second person when the policy asks for it, and a log of what was done |
 | `ci/run.py --policy P --test T` | [in CI](ci/README.md): runs your test against a sealed copy of production, for GitHub Actions, GitLab and others |
 
 ## How it uses virtax

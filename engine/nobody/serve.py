@@ -25,7 +25,7 @@ from pathlib import Path
 from . import evidence, people, policy, recover, release, report
 
 JOB = re.compile(r"job-[0-9a-f]{10}")
-SHOWN = ("job", "person", "what", "source", "group", "began", "result", "why", "released", "removed", "cleared", "stages")
+SHOWN = ("job", "person", "approval", "what", "source", "group", "began", "result", "why", "released", "removed", "cleared", "stages")
 
 
 class Problem(Exception):
@@ -62,6 +62,10 @@ class Service:
     def env(self) -> dict[str, str]:
         """The command knows for whom it acts."""
         return os.environ | {"NOBODY_PERSON": self.asks.person.name}
+
+    def me(self) -> dict:
+        person = self.asks.person
+        return {"name": person.name, "role": person.role, "until": person.until, "may": sorted(people.ROLES[person.role])}
 
     # What there is.
 
@@ -183,6 +187,7 @@ class Service:
 
 
 ROUTES: list[tuple[str, str, str, str, Callable]] = [
+    ("GET", "/v1/me", "read", "Whose token this is, and what it may do", lambda s, m, b, k: (200, s.me())),
     ("GET", "/v1/policies", "read", "The policies in the service's folder", lambda s, m, b, k: (200, {"policies": s.rules()})),
     ("GET", "/v1/jobs", "read", "Every job, newest first", lambda s, m, b, k: (200, {"jobs": s.list()})),
     ("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k)),

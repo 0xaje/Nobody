@@ -169,6 +169,7 @@ class Job:
             "began": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "by": recover.me(os.getpid()),
             "person": people.me(),
+            "approval": bool(self.policy and self.policy.approval),
             "result": "running",
             "released": False,
             "cleared": False,
