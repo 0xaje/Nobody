@@ -17,6 +17,9 @@ lab/*.img
 *.p12
 *.pfx
 .pgpass
+redis-password
+partner-token
+*.token
 id_rsa*
 id_ed25519*
 api-key

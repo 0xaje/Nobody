@@ -4,10 +4,14 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. Ten whole runs of the final programs, with their signed files in `results/` (`tests/live/runs.sh`, then
-   `tests/live/results.py`), and `planted.py`, `source_gone.py`, `proof.py` and `killed.py` with the same programs.
-2. The rest of `SPEC.md`: MySQL and Redis, connected machines, daily copies, the public run, the bug against the public fix,
-   accuracy tests, the API, the web application and teams.
+1. `source_gone.py` with the final programs, on a cluster with nothing but `shop-prod` in it; `killed.py` as a whole (about half
+   an hour).
+2. Connected machines live (`nobody together ../examples/shop/privacy.yaml ../examples/shop/privacy-two.yaml`, after `up.sh shop-prod`,
+   `up.sh shop-two` and `connect.sh shop-two shop-prod`), and `tests/live/api.py`. See `STATUS.md` for how far each is.
+3. The rest of `SPEC.md`: the bug against the public fix, accuracy tests, MySQL and SQLite, SDKs, CI, teams.
+4. The team's own steps are in `docs/SUBMIT.md`.
+
+Done with the final programs: ten runs in a row, `planted.py`, `proof.py`, the shop with Redis, and the public run on GitHub.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 
