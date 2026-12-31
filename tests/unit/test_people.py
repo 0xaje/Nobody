@@ -124,3 +124,6 @@ def test_a_job_shows_whether_it_waits(tmp_path):
     assert service.journal("job-0123456789")["approved_by"] == [] and "approved_by" not in service.journal("job-aaaaaaaaaa")
     people.approve(jobs, "job-0123456789", GOOD, "bob")
     assert service.journal("job-0123456789")["approved_by"] == ["bob"]
+    assert not service.journal("job-0123456789")["revoked"]
+    (jobs / "revoked").write_text("job-0123456789\n")
+    assert service.journal("job-0123456789")["revoked"] and not service.journal("job-aaaaaaaaaa")["revoked"]

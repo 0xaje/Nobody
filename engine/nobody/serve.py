@@ -84,6 +84,8 @@ class Service:
         out = {name: told[name] for name in SHOWN if name in told}
         proof = self.jobs / f"{job}.proof"
         out["proof"] = proof.exists()
+        revoked = self.jobs / "revoked"
+        out["revoked"] = revoked.exists() and job in revoked.read_text(encoding="utf-8").split()
         if out["proof"] and told.get("approval"):
             out["approved_by"] = people.approved_by(proof, self.jobs)
         if told["result"] == "running" and not recover.running(told.get("by", {})):

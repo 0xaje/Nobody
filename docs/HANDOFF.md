@@ -4,14 +4,12 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. `~/rest.log` on the lab: `proof.py` and `planted.py` for SQLite and MySQL, and `daily.py` again (bug 009). Record the results in
-   `STATUS.md`, and mark bug 009 solved if `daily.py` passed.
-2. The buttons of the web page on a real job; `action.yml` inside GitHub Actions on a runner of our own.
-3. The rest of `SPEC.md`: teams, roles, approvals, webhooks.
-4. The team's own steps are in `docs/SUBMIT.md`.
+1. `action.yml` inside GitHub Actions, on a runner of our own.
+2. The rest of `SPEC.md` that `STATUS.md` does not call working: webhooks first, then the later layers.
+3. The team's own steps are in `docs/SUBMIT.md`.
 
 Done with the final programs: ten runs in a row, `killed.py`, the help desk with SQLite and with MySQL, `planted.py`, `proof.py`, the shop with Redis,
-`source_gone.py`, `api.py`, `fix.py`, `guard.py`, two connected machines, and the first public run on GitHub.
+`source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, two connected machines, and the first public run on GitHub.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 
