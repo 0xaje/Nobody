@@ -4,10 +4,13 @@
 //!   nobody-check memory REGION  < VALUES    checks one region
 //!   nobody-check occupied REGION            writes one bit for each page, set where the page is not all zeros
 //!   nobody-check disk PATH      < VALUES    checks a disk, an image or an exported memory layer
+//!   nobody-check digest memory REGION      one digest of all it holds, as the checks give it too
+//!   nobody-check digest disk PATH
 //!   nobody-check same A B                  whether two disks hold the same, byte for byte
 //!
 //! It answers one JSON object. Exit codes: 0 clean, 1 something was found, 3 inconclusive, 2 it could not run.
 
+mod digest;
 mod forms;
 mod module;
 mod same;
@@ -74,21 +77,37 @@ fn answer() -> Result<ExitCode, String> {
             let image = Image::open(path).map_err(|e| format!("opening {path}: {e}"))?;
             check(&image, format!("disk {path}"), false)
         }
+        ["digest", "memory", name] => {
+            let module = module()?;
+            let regions = module.regions().map_err(|e| format!("listing regions: {e}"))?;
+            let region = regions.into_iter().find(|r| r.name == name).ok_or(format!("no region is named {name}"))?;
+            digest_of(&Memory { module, region: region.name, size: region.size })
+        }
+        ["digest", "disk", path] => digest_of(&Image::open(path).map_err(|e| format!("opening {path}: {e}"))?),
         ["same", one, other] => {
             let open = |path: &str| Image::open(path).map_err(|e| format!("opening {path}: {e}"));
             let told = same::compare(&open(one)?, &open(other)?);
             println!("{}", serde_json::to_string_pretty(&told).map_err(|e| e.to_string())?);
             Ok(ExitCode::from(told.code()))
         }
-        _ => Err("usage: nobody-check regions | memory REGION | occupied REGION | disk PATH | same A B   (values on standard input)".into()),
+        _ => Err("usage: nobody-check regions | memory REGION | occupied REGION | disk PATH | digest memory REGION | digest disk PATH | same A B   (values on standard input)".into()),
     }
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+}
+
+fn digest_of(source: &dyn Source) -> Result<ExitCode, String> {
+    let digest = digest::of(source, threads());
+    println!("{}", serde_json::json!({ "bytes": source.size(), "digest": digest }));
+    Ok(ExitCode::from(if digest.is_some() { 0 } else { 3 }))
 }
 
 fn check(source: &dyn Source, name: String, memory: bool) -> Result<ExitCode, String> {
     let needles = Needles::new(forms::read(std::io::stdin().lock())?);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     let began = Instant::now();
-    let told = scan::run(source, &needles, &Asked { threads, memory, most_findings: 200 })?;
+    let told = scan::run(source, &needles, &Asked { threads: threads(), memory, most_findings: 200 })?;
 
     let mut why = Vec::new();
     if told.pages_failed > 0 {

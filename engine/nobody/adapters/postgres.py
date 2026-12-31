@@ -19,7 +19,7 @@ import secrets
 import struct
 
 from ..cluster import Guest
-from ..errors import Refused
+from ..errors import Inconclusive, Refused
 from ..policy import Field, Policy
 
 SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
@@ -92,6 +92,19 @@ class Postgres:
 
     def role_secret(self, role: str) -> str:
         return self.ask("reading a role", f"SELECT rolpassword FROM pg_authid WHERE rolname = '{role}'")
+
+    # In forks that are thrown away.
+
+    def accepts(self, address: str, role: str, password: str) -> bool:
+        """Signs in over the machine's own network address, as many a Postgres lets anyone in over the loopback one."""
+        command = 'IFS= read -r PGPASSWORD; export PGPASSWORD; exec psql -wqXAt -h "$0" -p "$1" -U "$2" -d "$3" -c "SELECT 1"'
+        given = [address, str(self.policy.port), role, self.policy.database["name"]]
+        done = self.guest.run(["sh", "-c", command, *given], password.encode() + b"\n", seconds=30)
+        if done.code == 0 and done.text.strip() == "1":
+            return True
+        if b"password authentication failed" in done.errors:
+            return False
+        raise Inconclusive(f"signing in to the database as {role} neither worked nor was refused")
 
     # In the candidate.
 

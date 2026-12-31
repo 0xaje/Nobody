@@ -17,6 +17,7 @@ import virtax
 from nobody import inventory, policy, sever
 from nobody.check import Checker
 from nobody.cluster import Cluster
+from nobody.evidence import Signer
 from nobody.pipeline import Job, brief
 
 
@@ -34,7 +35,8 @@ def main(client: virtax.Client, path: Path) -> bool:
         wiper=programs / "nobody_wipe.ko",
         checks=path.parent,
         inspector_image="docker.io/library/busybox:1.37-musl",
-        folder=Path(tempfile.mkdtemp()),
+        folder=(folder := Path(tempfile.mkdtemp())),
+        signer=Signer(programs / "nobody-proof", folder / "proof.key"),
     )
     journal = job.run()
     print("job:", journal["result"], journal.get("why", ""), flush=True)

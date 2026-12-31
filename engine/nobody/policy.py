@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import re
 from dataclasses import dataclass
@@ -43,6 +44,9 @@ class Credential:
     hash: str | None
     """sha256 or bcrypt: a column holds this hash of it."""
     column: Field | None
+    login: str | None
+    """A script that signs in with the secret on its standard input, and says accepted or refused. A role's password needs
+    none, as the database's adapter tries it."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +64,10 @@ class Policy:
     expires_after: timedelta
     separate: bool
     digest: str
+    detect: tuple[str, ...] = ()
+    """Kinds of personal data that are looked for in every column of the database."""
+    reviewed: tuple[str, ...] = ()
+    """Columns that a person has looked at and that may stay as they are, though they look like personal data."""
 
 
 def _only(at: str, given: Any, known: set[str], needed: set[str]) -> dict[str, Any]:
@@ -81,22 +89,24 @@ def _field(at: str, text: Any) -> Field:
 
 
 def _credential(at: str, given: Any) -> Credential:
-    one = _only(at, given, {"name", "env", "file", "role", "hash", "column"}, {"name"})
+    one = _only(at, given, {"name", "env", "file", "role", "hash", "column", "login"}, {"name"})
     if ("env" in one) == ("file" in one):
         raise BadPolicy(f"{at} must have either env or file")
     if ("hash" in one) != ("column" in one) or one.get("hash") not in (None, "sha256", "bcrypt"):
         raise BadPolicy(f"{at}: hash is sha256 or bcrypt, and goes with column")
     if one.get("role") is not None and not WORD.match(one["role"]):
         raise BadPolicy(f"{at}.role is not a role's name")
+    if not one.get("role") and not one.get("login"):
+        raise BadPolicy(f"{at} needs role or login, or nothing would show that the copy's secret fails on the source")
     column = _field(f"{at}.column", one["column"]) if "column" in one else None
-    return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column)
+    return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column, one.get("login"))
 
 
 def parse(text: str) -> Policy:
     top = _only(
         "the policy",
         yaml.safe_load(text),
-        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after"},
+        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed"},
         {"version", "source", "database", "fields", "checks", "keep", "expires_after"},
     )
     if top["version"] != 1:
@@ -118,6 +128,11 @@ def parse(text: str) -> Policy:
         raise BadPolicy("require.unread_pages and require.matches can only be 0")
     if not isinstance(top["keep"], list) or not top["keep"]:
         raise BadPolicy("keep must list at least one program")
+    detect, reviewed = top.get("detect") or [], top.get("reviewed") or []
+    if not isinstance(detect, list) or set(detect) - {"email", "phone", "card", "name"}:
+        raise BadPolicy("detect can list email, phone, card and name")
+    if not isinstance(reviewed, list) or not all(isinstance(r, str) for r in reviewed) or (reviewed and not detect):
+        raise BadPolicy("reviewed lists columns by name, and goes with detect")
     span = SPAN.match(str(top["expires_after"]))
     if not span:
         raise BadPolicy("expires_after must be a number and m, h or d, such as 24h")
@@ -133,8 +148,20 @@ def parse(text: str) -> Policy:
         expires_after=timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[span[2]]: int(span[1])}),
         separate=bool(require.get("separate_from_source", True)),
         digest=hashlib.sha256(text.encode()).hexdigest(),
+        detect=tuple(detect),
+        reviewed=tuple(reviewed),
     )
 
 
-def load(path: Path) -> Policy:
-    return parse(path.read_text(encoding="utf-8"))
+def load(path: Path, source: str | None = None, bug: Path | None = None) -> Policy:
+    """SOURCE and BUG are what the command line asks for instead of the file's own. The digest then covers them too."""
+    policy = parse(path.read_text(encoding="utf-8"))
+    if bug is not None:
+        bug = bug.resolve()
+        if bug == (path.parent / policy.bug).resolve():
+            bug = None
+    if source in (None, policy.source) and bug is None:
+        return policy
+    whole = hashlib.sha256(policy.digest.encode())
+    whole.update(f"\0{source or policy.source}\0".encode() + (bug.read_bytes() if bug else b""))
+    return dataclasses.replace(policy, source=source or policy.source, bug=str(bug or policy.bug), digest=whole.hexdigest())

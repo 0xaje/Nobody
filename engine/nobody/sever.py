@@ -12,7 +12,7 @@ from typing import TypeVar
 
 import virtax
 
-from .check import blocks, new_block
+from .check import Checker, blocks, new_block
 from .cluster import Guest
 from .errors import Inconclusive, Refused
 
@@ -44,6 +44,29 @@ class Severer:
         if subprocess.run([*self.root, "systemctl", "restart", "virtax-worker"], capture_output=True, check=False).returncode != 0:
             raise Inconclusive("virtax's worker did not restart")
         return told
+
+    def digest(self, checker: Checker, machine: str, job: str) -> str:
+        """Of the memory in the point the machine was made from, or was last captured to: what is under the machine, without
+        anything it wrote itself since."""
+        held = self._say("hold", machine, job)
+        try:
+            return checker.digest(held["region"])
+        finally:
+            self._say("let-go", held["region"], held["own"])
+
+    def sweep(self, checker: Checker, job: str, seconds: float = 30) -> list[str]:
+        """Lets go of the regions that a killed job still held: nothing else ever would, and they keep memory in use. A
+        program of the job's that still reads one keeps it for a moment. Returns those that could not be let go."""
+        until = time.monotonic() + seconds
+        while held := [r for r in checker.regions() if r["own"].startswith(f"nobody-look.{job}.")]:
+            for region in held:
+                try:
+                    self._say("let-go", region["name"], region["own"])
+                except Inconclusive:
+                    if time.monotonic() > until:
+                        return [r["name"] for r in held]
+                    time.sleep(0.5)
+        return []
 
 
 def rewrite(client: virtax.Client, writer: Guest, point: virtax.Point, name: str, made: list[str]) -> tuple[dict[str, str], list[dict]]:

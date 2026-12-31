@@ -24,6 +24,8 @@ class Inventory:
     pairs: dict[str, str] = field(default_factory=dict, repr=False)
     kinds: dict[str, str] = field(default_factory=dict, repr=False)
     counts: dict[str, int] = field(default_factory=dict)
+    secrets: list[tuple[Credential, str, str]] = field(default_factory=list, repr=False)
+    """Each credential as it is in the source, and as it is in the copy."""
 
     def add(self, what: str, kind: str, pairs: dict[str, str]) -> None:
         for real, made in pairs.items():
@@ -62,7 +64,10 @@ def take(guest: Guest, policy: Policy) -> Inventory:
             raise Refused(f"{column}: {why}") from None
         inventory.add(str(column), kind, made)
     for credential in policy.credentials:
-        inventory.add(credential.name, "secret", credential_pairs(guest, database, credential))
+        found = credential_pairs(guest, database, credential)
+        inventory.add(credential.name, "secret", found)
+        real = next(iter(found))
+        inventory.secrets.append((credential, real, inventory.pairs[real]))
     return inventory
 
 

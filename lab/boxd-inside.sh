@@ -1,7 +1,18 @@
 # Run in a new Boxd machine by lab/boxd.sh.
 set -euo pipefail
 # Copied machines' clocks were seen to stand still where the host's own clock was kvm-clock.
-echo tsc | sudo tee /sys/devices/system/clocksource/clocksource0/current_clocksource >/dev/null
+sudo tee /etc/systemd/system/nobody-clock.service >/dev/null <<END
+[Unit]
+Description=The processor's counter as this machine's clock
+Before=virtax-worker.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo tsc >/sys/devices/system/clocksource/clocksource0/current_clocksource'
+[Install]
+WantedBy=multi-user.target
+END
+sudo systemctl daemon-reload
+sudo systemctl enable --now nobody-clock.service
 # virtax's installer reaches its host over ssh, and Boxd's machines have no usual ssh service. This one listens on the
 # machine's own address, takes a key only, and only from the machine itself.
 address=$(ip -4 -j route get 1.1.1.1 | jq -r '.[0].prefsrc')

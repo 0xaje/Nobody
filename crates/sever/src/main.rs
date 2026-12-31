@@ -3,6 +3,8 @@
 //!
 //!   nobody-sever chain MACHINE   the layers under the machine's memory, lowest first, as virtax's worker has them
 //!   nobody-sever memory MACHINE  merges all of them into one new layer, and leaves the old ones to whoever uses them
+//!   nobody-sever hold MACHINE JOB  a region of our own over those layers, to read what the point it was made from holds
+//!   nobody-sever let-go REGION OWN  removes that region again
 //!
 //! The worker itself does not merge layers that another machine uses. Its module does, and the worker takes the chain
 //! from the module when it starts. So it has to be restarted after a merge, which leaves the machines running.
@@ -47,6 +49,28 @@ struct Merge {
     region: Region,
 }
 
+#[repr(C)]
+struct Create {
+    size: u64,
+    depth: u32,
+    failure: u32,
+    over: [Name; MOST_LAYERS],
+    own: Name,
+    missing: Name,
+    region: Region,
+}
+
+/// Remove (a region) and Forget (a layer) have one form.
+#[repr(C)]
+struct Gone {
+    name: Name,
+    failure: u32,
+    reserved: u32,
+}
+
+const OURS: &str = "nobody-look.";
+const USAGE: &str = "usage: nobody-sever chain | memory MACHINE, hold MACHINE JOB, or let-go REGION OWN";
+
 fn main() -> ExitCode {
     match answer() {
         Ok(said) => {
@@ -62,7 +86,16 @@ fn main() -> ExitCode {
 
 fn answer() -> Result<String, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [what, machine] = &args[..] else { return Err("usage: nobody-sever chain | memory MACHINE".into()) };
+    if let [what, region, own] = &args[..] {
+        if what == "let-go" && own.starts_with(OURS) {
+            return let_go(region, own);
+        }
+    }
+    let (what, machine, job) = match &args[..] {
+        [what, machine] if what != "hold" => (what, machine, ""),
+        [what, machine, job] if what == "hold" && plain(job) => (what, machine, job.as_str()),
+        _ => return Err(USAGE.into()),
+    };
     let text = std::fs::read(HELD).map_err(|e| format!("reading {HELD}: {e}"))?;
     let held: Value = serde_json::from_slice(&text).map_err(|e| format!("{HELD}: {e}"))?;
     let (region, under) = only_region(&held, machine)?;
@@ -78,7 +111,11 @@ fn answer() -> Result<String, String> {
             }
             Ok(serde_json::json!({ "merged": merged, "layers": under.len() }).to_string())
         }
-        _ => Err("usage: nobody-sever chain | memory MACHINE".into()),
+        "hold" => {
+            let size = find(&held, machine).and_then(|m| m.get("regions").unwrap_or(m).get(0)?.get("size")?.as_u64());
+            hold(size.ok_or("the region has no size")?, &under, job)
+        }
+        _ => Err(USAGE.into()),
     }
 }
 
@@ -115,6 +152,53 @@ fn text(name: &Name) -> String {
     String::from_utf8_lossy(&name[..end]).into_owned()
 }
 
+fn call<T>(number: u64, ask: &mut T) -> Result<(), String> {
+    let control = File::options().read(true).write(true).open(CONTROL).map_err(|e| format!("opening {CONTROL}: {e}"))?;
+    let command = (3u64 << 30) | ((std::mem::size_of::<T>() as u64) << 16) | ((b'x' as u64) << 8) | number;
+    // SAFETY: `ask` is the structure the module's ABI gives this call, and lives until it returns.
+    let done = unsafe { libc::ioctl(control.as_raw_fd(), command as _, ask as *mut T) };
+    if done < 0 {
+        return Err(format!("the module's call {number} failed: {}", std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// The job is part of the layer's name, so that what a crash leaves behind can be found by it.
+fn plain(job: &str) -> bool {
+    (1..=32).contains(&job.len()) && job.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn hold(size: u64, under: &[String], job: &str) -> Result<String, String> {
+    if under.is_empty() || under.len() > MOST_LAYERS {
+        return Err(format!("{} layers cannot be read together", under.len()));
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+    let own = format!("{OURS}{job}.{now:x}");
+    // SAFETY: every field is an integer or an array of them, for which zeros are a value.
+    let mut ask: Box<Create> = Box::new(unsafe { std::mem::zeroed() });
+    (ask.size, ask.depth, ask.own) = (size, under.len() as u32, name(&own)?);
+    for (to, from) in ask.over.iter_mut().zip(under) {
+        *to = name(from)?;
+    }
+    call(2, &mut *ask)?;
+    if ask.failure != 0 {
+        return Err(format!("the module made no region over the layers, failure {}", ask.failure));
+    }
+    Ok(serde_json::json!({ "region": text(&ask.region.name), "own": own }).to_string())
+}
+
+fn let_go(region: &str, own: &str) -> Result<String, String> {
+    for (number, what) in [(9, region), (10, own)] {
+        let mut ask = Gone { name: name(what)?, failure: 0, reserved: 0 };
+        call(number, &mut ask)?;
+        // Removing the region may forget its own layer with it: 1 then says that there is no such layer.
+        if ask.failure != 0 && number == 9 {
+            return Err(format!("the module did not remove the region, failure {}", ask.failure));
+        }
+    }
+    Ok(serde_json::json!({ "gone": region }).to_string())
+}
+
 fn merge(region: &str, under: &[String], merged: &str) -> Result<Vec<String>, String> {
     if under.is_empty() || under.len() > MOST_LAYERS {
         return Err(format!("{} layers cannot be merged", under.len()));
@@ -127,13 +211,7 @@ fn merge(region: &str, under: &[String], merged: &str) -> Result<Vec<String>, St
     }
     ask.merged = name(merged)?;
     ask.region.name = name(region)?;
-    let control = File::options().read(true).write(true).open(CONTROL).map_err(|e| format!("opening {CONTROL}: {e}"))?;
-    let command = (3u64 << 30) | ((std::mem::size_of::<Merge>() as u64) << 16) | ((b'x' as u64) << 8) | 13;
-    // SAFETY: `ask` is the structure the module's ABI gives this call, and lives until it returns.
-    let done = unsafe { libc::ioctl(control.as_raw_fd(), command as _, &mut *ask as *mut Merge) };
-    if done < 0 {
-        return Err(format!("the module did not merge the layers: {}", std::io::Error::last_os_error()));
-    }
+    call(13, &mut *ask)?;
     if ask.failure != 0 {
         return Err(format!("the module refused the merge, failure {}", ask.failure));
     }
@@ -147,6 +225,8 @@ mod tests {
     #[test]
     fn the_structure_is_the_abi_s_size() {
         assert_eq!(std::mem::size_of::<Merge>(), 8 + 64 * 64 + 2 * 64 + 64 + 16 + 64 * 72);
+        assert_eq!(std::mem::size_of::<Create>(), 16 + 66 * 64 + 64 + 16 + 64 * 72);
+        assert_eq!(std::mem::size_of::<Gone>(), 72);
     }
 
     #[test]

@@ -1,8 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/check", "crates/clean", "crates/sever"]
+members = ["crates/check", "crates/clean", "crates/proof", "crates/sever"]
 
 [profile.release]
 lto = "thin"
 panic = "abort"
 strip = true
+
+# The tests search and sign for real, which takes most of a minute without this.
+[profile.test]
+opt-level = 2

@@ -1,0 +1,11 @@
+[package]
+name = "nobody-proof"
+version = "0.1.0"
+edition = "2021"
+description = "Signs what Nobody checked, and says from the signed file alone whether a copy may be released"
+license = "Apache-2.0"
+
+[dependencies]
+ed25519-dalek = "2"
+getrandom = "0.2"
+serde_json = "1"

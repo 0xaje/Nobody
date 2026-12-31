@@ -6,6 +6,7 @@ check, the app, the bug and the network all passed for one frozen point."""
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import time
 from collections.abc import Callable, Iterator
@@ -16,12 +17,13 @@ from pathlib import Path
 
 import virtax
 
-from . import inventory, record, sever
+from . import detect, evidence, inventory, record, recover, sever
 from .adapters.postgres import Postgres
 from .check import Checker
 from .cluster import Cluster, Guest
 from .errors import Inconclusive, Refused
-from .policy import Policy
+from .policy import Credential, Policy
+from .release import LABEL
 from .sever import Severer
 
 PROCESSES = (
@@ -45,6 +47,7 @@ class Job:
     """The folder the policy's check scripts are named from."""
     inspector_image: str
     folder: Path
+    signer: evidence.Signer
     say: Callable[[str], None] = print
     id: str = field(default_factory=lambda: "job-" + secrets.token_hex(5))
     journal: dict = field(default_factory=dict)
@@ -52,6 +55,13 @@ class Job:
     disks: list[str] = field(default_factory=list)
     points: list[str] = field(default_factory=list)
     networks: list[str] = field(default_factory=list)
+    artifact: dict | None = None
+    never: list[str] = field(default_factory=list, repr=False)
+    """The real values, to make sure that the evidence holds none."""
+
+    @property
+    def proof(self) -> Path:
+        return self.folder / f"{self.id}.proof"
 
     def write(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -96,52 +106,163 @@ class Job:
             raise Refused(f"{name} failed in the copy, with exit code {done.code}")
         return done.text.strip()
 
-    def alive(self, guest: Guest) -> set[str]:
-        """The processes that must be the very same ones after cleaning, by number and start time."""
+    def accepts(self, guest: Guest, credential: Credential, secret: str) -> bool:
+        if credential.role:
+            devices = self.cluster.client.machine.get(guest.machine).shape.devices
+            address = next(d.address for d in devices if isinstance(d, virtax.NetDevice) and d.address)
+            return Postgres(guest, self.policy).accepts(str(address), credential.role, secret)
+        program = (self.checks / credential.login).read_text(encoding="utf-8")
+        done = guest.run(["bash", "-c", program], secret.encode() + b"\n", seconds=30)
+        if done.code != 0 or done.text.strip() not in ("accepted", "refused"):
+            raise Inconclusive(f"{credential.login} neither signed in nor was refused")
+        return done.text.strip() == "accepted"
+
+    def keys_fit(self, guest: Guest, listed: inventory.Inventory, *, copy: bool) -> int:
+        """Tries every credential both ways, in a machine that is thrown away: its own must open it, and the other
+        machine's must not. That the right one works shows that the way of trying does."""
+        for credential, real, made in listed.secrets:
+            own, other = (made, real) if copy else (real, made)
+            if not self.accepts(guest, credential, own):
+                raise Refused(f"{credential.name} does not work any more in the copy" if copy else f"{credential.name} does not open the source")
+            if self.accepts(guest, credential, other):
+                raise Refused(f"{credential.name} of the {'source opens the copy' if copy else 'copy opens the source'}")
+        return len(listed.secrets)
+
+    def programs(self, guest: Guest) -> set[str]:
+        """The app's processes, by number and start time."""
         said = guest.must("listing processes", ["bash", "-c", PROCESSES]).decode()
         rows = (line.split(" ", 2) for line in said.splitlines())
         app = {f"{pid} {began} {exe}" for pid, began, exe in rows if exe.removesuffix(" (deleted)") in self.policy.keep}
         if not app:
-            raise Refused("none of the programs to keep runs in the copy")
-        return app | Postgres(guest, self.policy).alive()
+            raise Refused("none of the programs to keep runs in the machine")
+        return app
 
-    def run(self) -> dict:
+    def alive(self, guest: Guest) -> set[str]:
+        """The processes that must be the very same ones after cleaning."""
+        return self.programs(guest) | Postgres(guest, self.policy).alive()
+
+    def look(self, source: str) -> dict[str, object]:
+        """The source as it is now, by asking only. Its data and connections go on changing, as it is in use."""
+        guest = Guest(self.cluster.client, source)
+        placed = self.cluster.client.machine.get(source)
+        server = {line for line in Postgres(guest, self.policy).alive() if line.startswith("server ")}
+        return {
+            "configuration": evidence.digest([placed.shape, placed.inside, placed.labels]),
+            "processes": sorted(self.programs(guest) | server),
+            "health": self.script(guest, self.policy.health),
+        }
+
+    def begin(self, what: str) -> None:
+        """Written before anything is made, so that whatever a crash leaves can be found."""
         self.journal = {
             "job": self.id,
-            "policy": self.policy.digest,
-            "source": self.policy.source,
+            "what": what,
+            "policy": self.policy.digest if self.policy else None,
+            "source": self.policy.source if self.policy else None,
             "began": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "by": recover.me(os.getpid()),
             "result": "running",
+            "released": False,
+            "cleared": False,
             "stages": [],
         }
+        self.write()
+
+    def settle(self, keeps: list[str], result: str | None = None) -> list[str]:
+        """Clears up all but what is given out, which is written down first. Returns what could not be removed; `nobody
+        recover` tries that again."""
+        self.journal |= {"keeps": keeps} | ({"result": result} if result else {})
+        self.write()
+        left = self.tidy(keep=self.journal["released"])
+        self.journal["cleared"] = not left
+        self.write()
+        return left
+
+    def run(self) -> dict:
+        self.begin("make")
+        result, why = "interrupted", None
         try:
             self._run()
-            self.journal["result"] = "verified"
-        except Refused as why:
-            self.journal["result"], self.journal["why"] = "refused", str(why)
-        except Inconclusive as why:
-            self.journal["result"], self.journal["why"] = "inconclusive", str(why)
-        except virtax.VirtaxError as why:
-            self.journal["result"], self.journal["why"] = "inconclusive", f"virtax: {type(why).__name__}: {why}"
+            result = "verified"
+        except Refused as said:
+            result, why = "refused", str(said)
+        except Inconclusive as said:
+            result, why = "inconclusive", str(said)
+        except virtax.VirtaxError as said:
+            result, why = "inconclusive", f"virtax: {type(said).__name__}: {said}"
         finally:
-            if self.journal["result"] == "running":
-                self.journal["result"] = "interrupted"
-            self.write()
+            self.end(result, why)
         return self.journal
+
+    def end(self, result: str, why: str | None) -> None:
+        """Signs what happened, however the job ended. The copy is released only when nobody-proof, reading the signed file
+        alone, finds in it all that a release needs. Until then the journal says "running", which releases nothing."""
+        ended = self.journal | {"result": result} | ({"why": why} if why else {})
+        try:
+            told = evidence.build(ended, ends_after=self.policy.expires_after.total_seconds(), policy=self.rules(), software=self.software(), artifact=self.artifact)
+            new = self.proof.with_suffix(".unread")
+            new.write_bytes(self.signer.sign(told, self.never))
+            new.replace(self.proof)
+            said = evidence.verify(self.signer.program, self.proof, self.signer.public, self.folder / "revoked")
+            if result == "verified" and not said["release"]:
+                ended |= {"result": "inconclusive", "why": "the proof allows no release: " + "; ".join(said["why"])}
+            if said["release"] and self.artifact:
+                self.cluster.client.point.update(self.artifact["point"], labels={LABEL: self.id})
+                ended["released"] = True
+        except (Inconclusive, OSError, virtax.VirtaxError) as said:
+            ended |= {"result": "inconclusive" if result == "verified" else result, "why": why or f"no proof: {said}"}
+        self.journal = ended
+        self.write()
+
+    def rules(self) -> dict:
+        return {
+            "digest": self.policy.digest,
+            "separate": self.policy.separate,
+            "fields": [str(f) for f in self.policy.fields],
+            "credentials": len(self.policy.credentials),
+            "health_check": evidence.file_digest(self.checks / self.policy.health),
+            "bug_check": evidence.file_digest(self.checks / self.policy.bug),
+        }
+
+    def software(self) -> dict:
+        programs = [self.cleaner, self.wiper, Path(self.checker.program), self.severer.program, self.signer.program]
+        return evidence.software(programs, self.cluster.client)
+
+    def detect(self) -> tuple[list[detect.Suspect], list[str]]:
+        """The search for personal data by itself, in a throwaway copy."""
+        point = self.cluster.capture(self.cluster.find(self.policy.source).id, f"{self.id}-source")
+        self.points.append(point.id)
+        return detect.look(Postgres(self.fork(point, "reader"), self.policy), self.policy.detect or detect.KINDS)
 
     def _run(self) -> None:
         with self.stage("capture") as told:
             source = self.cluster.find(self.policy.source)
+            told["machine"] = source.id
+            before = self.look(source.id)
+            began = time.monotonic()
             point = self.cluster.capture(source.id, f"{self.id}-source")
             self.points.append(point.id)
             told["point"] = point.id
+            told["capture_seconds"] = round(time.monotonic() - began, 2)
 
         with self.stage("inventory") as told:
             reader = self.fork(point, "reader")
             listed = inventory.take(reader, self.policy)
             told["values"] = listed.counts
             values = listed.for_checker()
+            self.never = list(listed.pairs)
+            if self.policy.detect:
+                known = {*map(str, self.policy.fields), *(str(c.column) for c in self.policy.credentials), *self.policy.reviewed}
+                found, told["not_looked_into"] = detect.look(Postgres(reader, self.policy), self.policy.detect)
+                told["detected"] = {f"{s.field}: {s.kind}": s.rows for s in found}
+                if missed := detect.unlisted(found, known):
+                    raise Refused("columns look like personal data and are not in the policy: " + ", ".join(f"{s.field} ({s.kind}, {s.rows} rows)" for s in missed))
+            # The reader is thrown away, so the bug can be tried in it. Without it here, keeping it would prove nothing.
+            told["bug"] = self.script(reader, self.policy.bug, 90)
+            told["copys_credentials_refused"] = self.keys_fit(reader, listed, copy=False)
             self.drop(reader)
+            if told["bug"] != "present":
+                raise Refused("the source does not show the bug")
 
         with self.stage("seal") as told:
             copy = self.fork(point, "copy")
@@ -194,9 +315,28 @@ class Job:
             trial = self.fork(candidate, "trial")
             told["health"] = self.script(trial, self.policy.health)
             told["bug"] = self.script(trial, self.policy.bug, 90)
+            told["own_credentials_accepted"] = self.keys_fit(trial, listed, copy=True)
             self.drop(trial)
             if told["bug"] != "present":
                 raise Refused("the bug is gone from the copy")
+
+        with self.stage("take the artifact's digests") as told:
+            # Read from the point itself, after every check, and compared by nobody-proof with what the checks searched.
+            inspector = self.helper("digests")
+            self.artifact = {
+                "point": candidate.id,
+                "config": evidence.configuration(self.cluster.client.point.get(candidate.id)),
+                "memory": {"digest": self.severer.digest(self.checker, copy.machine, self.id)},
+                "disks": self.checker.digests(self.cluster, inspector.machine, candidate, self.disks),
+            }
+            self.drop(inspector)
+
+        with self.stage("look at the source again") as told:
+            after = self.look(source.id)
+            told["compared"] = sorted(before)
+            told["unchanged"] = after == before
+            if changed := [name for name in before if after[name] != before[name]]:
+                raise Refused(f"the source is not as it was: {', '.join(changed)}")
 
     def separate(self, copy: Guest, frozen: virtax.Point, values: bytes, kept: set[str]) -> tuple[Guest, virtax.Point]:
         """A machine like the frozen copy, with memory and disks of its own, and its frozen point. The checks that follow
@@ -243,7 +383,10 @@ class Job:
             self.points.append(candidate.id)
             told["point"] = candidate.id
             told["memory_layers"] = len(under := self.severer.under(apart.machine))
-            if theirs := sever.strangers(under, {copy.machine, apart.machine}):
+            told["disks_written_anew"] = True
+            theirs = sever.strangers(under, {copy.machine, apart.machine})
+            told["source_layers"] = len(theirs)
+            if theirs:
                 raise Refused(f"{len(theirs)} layers of memory are still the source's")
         return apart, candidate
 
@@ -296,7 +439,7 @@ class Job:
         client = self.cluster.client
         network = self.cluster.network(f"{self.id}-{role}")
         self.networks.append(network)
-        image = client.image.oci(self.inspector_image)
+        image = client.image.oci(self.inspector_image, name=f"{self.id}-{role}")
         self.disks.append(str(image.disk if isinstance(image.disk, str) else image.disk.id))
         device = virtax.NetDevice(name="eth0", network=network, egress=False)
         how = client.machine.create(image, command=["sleep"], args=["infinity"], cpus=2, memory=1 << 30, devices=[device], name=f"{self.id}-{role}", wait=True)
@@ -315,7 +458,7 @@ class Job:
         ):
             for thing in list(reversed(things)):
                 try:
-                    remove(thing)
+                    sever.let_go(lambda one=thing: remove(one))
                     things.remove(thing)
                 except virtax.VirtaxError as why:
                     left.append(f"{thing}: {type(why).__name__}")

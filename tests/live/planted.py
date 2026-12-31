@@ -16,6 +16,7 @@ import virtax
 from nobody import policy
 from nobody.check import Checker
 from nobody.cluster import Cluster
+from nobody.evidence import Signer
 from nobody.pipeline import Job
 from nobody.sever import Severer
 
@@ -40,7 +41,8 @@ def refused(client: virtax.Client, path: Path, where: str) -> bool:
         severer=Severer(programs / "nobody-sever"),
         checks=path.parent,
         inspector_image="docker.io/library/busybox:1.37-musl",
-        folder=Path(tempfile.mkdtemp()),
+        folder=(folder := Path(tempfile.mkdtemp())),
+        signer=Signer(programs / "nobody-proof", folder / "proof.key"),
     )
     clean = job.clean
 

@@ -5,6 +5,7 @@
 //! edge first. Where none is, no value is split anywhere, whatever the page order. Where one is, its other part is
 //! looked for, and the guest's page tables say whether the two pages follow each other.
 
+use crate::digest::Pieces;
 use crate::forms::{Needle, Needles};
 use crate::module::PAGE;
 use crate::source::Source;
@@ -15,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-const CHUNK: u64 = 4 << 20;
+pub const CHUNK: u64 = 4 << 20;
 /// A longer half under this many bytes also turns up by chance, so alone it is a warning.
 const TELLING: usize = 5;
 
@@ -29,6 +30,21 @@ pub struct Finding {
     /// For a value across two pages that are not neighbours: where its second part is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub then: Option<u64>,
+}
+
+/// The source in equal parts, for a picture of it: how many pages of each hold anything, and how many findings begin there.
+/// Each is a row of numbers with commas between them.
+#[derive(Serialize, Default, Debug)]
+pub struct Map {
+    pub parts: usize,
+    pub used: String,
+    pub matches: String,
+}
+
+const PARTS: u64 = 512;
+
+fn row(parts: impl Iterator<Item = u64>) -> String {
+    parts.map(|n| n.to_string()).collect::<Vec<_>>().join(",")
 }
 
 /// The two parts of a value at the edges of pages that nothing shows to follow each other.
@@ -45,6 +61,8 @@ pub struct Split {
 
 #[derive(Serialize, Default, Debug)]
 pub struct Told {
+    /// Of the bytes that were searched (see digest.rs). Absent when any page could not be read.
+    pub digest: Option<String>,
     pub pages: u64,
     pub pages_read: u64,
     pub pages_zero: u64,
@@ -53,6 +71,7 @@ pub struct Told {
     pub values_too_short: usize,
     pub matches: usize,
     pub matches_by_form: BTreeMap<&'static str, usize>,
+    pub map: Map,
     /// The first findings, by value id and place, never by the value.
     pub findings: Vec<Finding>,
     pub address_spaces: usize,
@@ -180,7 +199,7 @@ fn automaton(needles: &[Needle], folds: bool) -> Result<Option<AhoCorasick>, Str
 /// Calls `each` with every chunk of the source, on `threads` threads: where it begins, its bytes, and how many of them
 /// are its own; one more page is read after them where there is one, for values that cross into it. Returns the pages
 /// that could not be read.
-fn chunks(source: &dyn Source, threads: usize, each: impl Fn(u64, &[u8], usize) + Sync) -> u64 {
+pub fn chunks(source: &dyn Source, threads: usize, each: impl Fn(u64, &[u8], usize) + Sync) -> u64 {
     let next = AtomicU64::new(0);
     let failed = AtomicU64::new(0);
     std::thread::scope(|scope| {
@@ -266,6 +285,9 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
     let searches = [(automaton(&needles.exact, false)?, &needles.exact), (automaton(&needles.folded, true)?, &needles.folded)];
     let edges = Edges::new(needles, Edges::longer_halves(needles).into_iter());
     let zero = AtomicU64::new(0);
+    let parts = PARTS.min(source.size() / page_size);
+    let part = |at: u64| (u128::from(at) * u128::from(parts) / u128::from(source.size())) as usize;
+    let used: Vec<AtomicU64> = (0..parts).map(|_| AtomicU64::new(0)).collect();
     let found = Mutex::new(Vec::new());
     let halves = Mutex::new(Vec::new());
     let candidates = Mutex::new(Vec::new());
@@ -274,7 +296,9 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
         Finding { value: value.id.clone(), kind: value.kind.clone(), form: needle.form, at, then }
     };
 
+    let pieces = Pieces::new(source.size());
     let failed = chunks(source, asked.threads, |from, bytes, own| {
+        pieces.add(from, &bytes[..own]);
         let (mut here, mut parts, mut tops) = (Vec::new(), Vec::new(), Vec::new());
         for span in spans(bytes, needles.longest()) {
             for (search, list) in &searches {
@@ -293,6 +317,7 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
                 zero.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
+            used[part(from + at as u64)].fetch_add(1, Ordering::Relaxed);
             let number = (from + at as u64) / page_size;
             edges.look(number, page, &page.to_ascii_lowercase(), &mut parts);
             if asked.memory {
@@ -307,6 +332,7 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
     let halves: Vec<Half> = halves.into_inner().unwrap();
 
     let mut told = Told {
+        digest: pieces.whole(failed),
         pages: source.size() / page_size,
         pages_failed: failed,
         pages_zero: zero.into_inner() - failed.min(source.size() / page_size),
@@ -389,9 +415,16 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
     found.sort();
     found.dedup();
     told.matches = found.len();
+    let mut places = vec![0u64; parts as usize];
     for one in &found {
+        places[part(one.at)] += 1;
         *told.matches_by_form.entry(one.form).or_default() += 1;
     }
+    told.map = Map {
+        parts: parts as usize,
+        used: row(used.into_iter().map(AtomicU64::into_inner)),
+        matches: row(places.into_iter()),
+    };
     found.truncate(asked.most_findings);
     told.findings = found;
     Ok(told)
@@ -415,6 +448,20 @@ mod tests {
 
     fn told(source: &Held, memory: bool) -> Told {
         run(source, &needles(), &Asked { threads: 2, memory, most_findings: 10 }).unwrap()
+    }
+
+    #[test]
+    fn the_map_says_where_things_are() {
+        let mut source = held(2048);
+        put(&mut source, 2047 * PAGE + 9, EMAIL);
+        put(&mut source, 5, EMAIL);
+        put(&mut source, PAGE, b"something else");
+        let map = told(&source, false).map;
+        let read = |row: &str| row.split(',').map(|n| n.parse::<u64>().unwrap()).collect::<Vec<_>>();
+        let (used, matches) = (read(&map.used), read(&map.matches));
+        assert_eq!((map.parts, used.len(), matches.len()), (512, 512, 512));
+        assert_eq!((used[0], used[511], used.iter().sum::<u64>()), (2, 1, 3));
+        assert_eq!((matches[0], matches[511], matches.iter().sum::<u64>()), (1, 1, 2));
     }
 
     fn put(source: &mut Held, at: usize, bytes: &[u8]) {

@@ -60,6 +60,8 @@ const fn read_write(number: u64, size: usize) -> u64 {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Region {
     pub name: String,
+    /// The region's own layer, above the ones it shares.
+    pub own: String,
     pub memory: String,
     pub size: u64,
 }
@@ -98,6 +100,7 @@ impl Module {
             self.call(16, &mut ask)?;
             out.extend(entries[..ask.count as usize].iter().map(|e| Region {
                 name: text(&e.region),
+                own: text(&e.own),
                 memory: text(&e.memory),
                 size: e.size,
             }));
