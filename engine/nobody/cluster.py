@@ -97,21 +97,24 @@ class Cluster:
             raise Refused("virtax could not keep the point")
         return point
 
-    def fork(self, point: virtax.Point, network: str, name: str, disks: list[str]) -> str:
+    def fork(self, point: virtax.Point, network: str, name: str, disks: list[str], given: dict[str, str] | None = None) -> str:
         """A machine that carries on from POINT on another network, and may send nothing to the outside. Its new disks
-        are added to DISKS at once, so that they are cleaned up whatever happens next."""
+        are added to DISKS at once, so that they are cleaned up whatever happens next. GIVEN names disks to use instead."""
         devices, boot = [], None
         # The shape names the source's own disks, which go on changing. The point's frozen ones are listed apart.
         frozen = {disk.name: disk.disk for disk in point.disks}
         for device in point.shape.devices:
             match device:
                 case virtax.BlockDevice():
-                    copy = self.client.disk.copy(frozen[device.name], name=name, wait=True)
-                    disks.append(copy.id)
-                    if boot is None:
-                        boot = copy.id
+                    if given is None:
+                        disk = self.client.disk.copy(frozen[device.name], name=name, wait=True).id
+                        disks.append(disk)
                     else:
-                        devices.append(virtax.BlockDevice(name=device.name, disk=copy.id))
+                        disk = given[device.name]
+                    if boot is None:
+                        boot = disk
+                    else:
+                        devices.append(virtax.BlockDevice(name=device.name, disk=disk))
                 case virtax.NetDevice():
                     devices.append(virtax.NetDevice(name=device.name, network=network, egress=False))
         if boot is None:

@@ -2,6 +2,7 @@
 //!
 //!   nobody-clean swap  < SEALED   holds every other process still, then replaces values in their memory and in files
 //!   nobody-clean scrub            overwrites free memory and free disk space, within limits
+//!   nobody-clean rewrite FROM TO  writes what one disk holds to another of the same size
 //!   nobody-clean reach WHERE...   tries to open a connection to each HOST:PORT, and says which it could
 //!
 //! `swap` first prints a public key, made for this run alone, and then reads the pairs sealed to it (a libsodium sealed
@@ -10,6 +11,7 @@
 //! values.
 
 mod free;
+mod rewrite;
 mod swap;
 
 use serde::{Deserialize, Serialize};
@@ -48,8 +50,9 @@ fn main() -> ExitCode {
         Some("swap") => swap_all(),
         Some("scrub") => scrub(),
         Some("wipe") => wipe(&args[1..]),
+        Some("rewrite") => rewrite::rewrite(&args[1..]),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {

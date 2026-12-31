@@ -16,12 +16,13 @@ from pathlib import Path
 
 import virtax
 
-from . import inventory, record
+from . import inventory, record, sever
 from .adapters.postgres import Postgres
 from .check import Checker
 from .cluster import Cluster, Guest
 from .errors import Inconclusive, Refused
 from .policy import Policy
+from .sever import Severer
 
 PROCESSES = (
     'for p in /proc/[0-9]*; do exe=$(readlink "$p/exe") || continue; stat=$(cat "$p/stat") || continue;'
@@ -39,6 +40,7 @@ class Job:
     cleaner: Path
     wiper: Path
     """The kernel module that clears freed memory, built for the guest's kernel."""
+    severer: Severer
     checks: Path
     """The folder the policy's check scripts are named from."""
     inspector_image: str
@@ -75,11 +77,11 @@ class Job:
             self.write()
             self.say(f"{entry['state']:>7}  {entry['seconds']:7.1f} s  {name}")
 
-    def fork(self, point: virtax.Point, role: str) -> Guest:
+    def fork(self, point: virtax.Point, role: str, given: dict[str, str] | None = None) -> Guest:
         """Every fork is alone on a network of its own, so that copies cannot reach each other either."""
         network = self.cluster.network(f"{self.id}-{role}")
         self.networks.append(network)
-        machine = self.cluster.fork(point, network, f"{self.id}-{role}", self.disks)
+        machine = self.cluster.fork(point, network, f"{self.id}-{role}", self.disks, given)
         self.machines.append(machine)
         return Guest(self.cluster.client, machine)
 
@@ -169,6 +171,9 @@ class Job:
             self.points.append(candidate.id)
             told["point"] = candidate.id
 
+        if self.policy.separate:
+            copy, candidate = self.separate(copy, candidate, values, kept)
+
         with self.stage("check the record") as told:
             # A point read anew, as the cluster keeps it.
             kept_by_virtax = [self.cluster.client.point.get(candidate.id), self.cluster.client.machine.get(copy.machine)]
@@ -192,6 +197,55 @@ class Job:
             self.drop(trial)
             if told["bug"] != "present":
                 raise Refused("the bug is gone from the copy")
+
+    def separate(self, copy: Guest, frozen: virtax.Point, values: bytes, kept: set[str]) -> tuple[Guest, virtax.Point]:
+        """A machine like the frozen copy, with memory and disks of its own, and its frozen point. The checks that follow
+        are made on these, so that what is released is what was checked."""
+        client = self.cluster.client
+        with self.stage("separate memory") as told:
+            # The copy is paused and was just captured, so all it holds is in the layers that are merged.
+            told["memory"] = merged = self.severer.memory(copy.machine)
+            # A value under a newer page would stay in the merged layer, unseen from the machine above it. Read now, the
+            # machine is that layer and nothing else.
+            told["merged_layer"] = layer = brief(self.checker.memory(copy.machine, values))
+            if layer["result"] == "inconclusive":
+                raise Inconclusive("; ".join(layer["why"]))
+            if layer["result"] != "clean":
+                raise Refused(f"the outside check found {layer['matches']} listed values in the merged layer of memory")
+            alone = self.cluster.capture(copy.machine, f"{self.id}-alone")
+            self.points.append(alone.id)
+            if self.severer.under(copy.machine)[0] != merged["merged"]:
+                raise Inconclusive("virtax's worker did not take the merged layer")
+
+        with self.stage("separate disks") as told:
+            writer = self.helper("writer")
+            for name, program in (("nobody-clean", self.cleaner), ("nobody-check", Path(self.checker.program))):
+                writer.put(f"/run/{name}", program.read_bytes())
+            disks, told["disks"] = sever.rewrite(client, writer, alone, f"{self.id}-separate", self.disks)
+            self.drop(writer)
+
+        with self.stage("start apart") as told:
+            try:
+                apart = self.fork(alone, "separate", disks)
+            except virtax.Conflict as why:
+                raise Refused(f"this virtax starts no machine over a disk written anew ({why}): patches/virtax is needed") from None
+            told["machine"] = apart.machine
+            told["health"] = self.script(apart, self.policy.health)
+            if gone := kept - self.alive(apart):
+                raise Refused(f"{len(gone)} processes or open transactions are not the same any more")
+            # Nothing of the job may hold what lies between the source and the separate machine.
+            self.drop(copy)
+            for point in (alone, frozen):
+                client.point.remove(point.id)
+                self.points.remove(point.id)
+            self.cluster.pause(apart.machine)
+            candidate = self.cluster.capture(apart.machine, f"{self.id}-candidate")
+            self.points.append(candidate.id)
+            told["point"] = candidate.id
+            told["memory_layers"] = len(under := self.severer.under(apart.machine))
+            if theirs := sever.strangers(under, {copy.machine, apart.machine}):
+                raise Refused(f"{len(theirs)} layers of memory are still the source's")
+        return apart, candidate
 
     def prove_sealed(self, copy: Guest, source: virtax.Placed) -> list[str]:
         """Tries to get out; every way must fail."""
@@ -231,19 +285,24 @@ class Job:
         return {"replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
 
     def check_disks(self, point: virtax.Point, values: bytes) -> list[dict]:
+        inspector = self.helper("inspector")
+        answers = self.checker.disks(self.cluster, inspector.machine, point, values, self.disks)
+        # It has read the values, and the trial that follows needs its room.
+        self.drop(inspector)
+        return answers
+
+    def helper(self, role: str) -> Guest:
+        """A small sealed machine that disks are attached to."""
         client = self.cluster.client
-        network = self.cluster.network(f"{self.id}-inspector")
+        network = self.cluster.network(f"{self.id}-{role}")
         self.networks.append(network)
         image = client.image.oci(self.inspector_image)
         self.disks.append(str(image.disk if isinstance(image.disk, str) else image.disk.id))
         device = virtax.NetDevice(name="eth0", network=network, egress=False)
-        how = client.machine.create(image, command=["sleep"], args=["infinity"], cpus=2, memory=1 << 30, devices=[device], name=f"{self.id}-inspector", wait=True)
-        inspector = self.cluster.arrived(how, "start")
-        self.machines.append(inspector)
-        answers = self.checker.disks(self.cluster, inspector, point, values, self.disks)
-        # It has read the values, and the trial that follows needs its room.
-        self.drop(Guest(client, inspector))
-        return answers
+        how = client.machine.create(image, command=["sleep"], args=["infinity"], cpus=2, memory=1 << 30, devices=[device], name=f"{self.id}-{role}", wait=True)
+        machine = self.cluster.arrived(how, "start")
+        self.machines.append(machine)
+        return Guest(client, machine)
 
     def tidy(self, keep: bool = False) -> list[str]:
         """Removes what the job made. Returns what it could not remove, rather than hiding it."""

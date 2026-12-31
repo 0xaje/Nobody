@@ -4,11 +4,13 @@
 //!   nobody-check memory REGION  < VALUES    checks one region
 //!   nobody-check occupied REGION            writes one bit for each page, set where the page is not all zeros
 //!   nobody-check disk PATH      < VALUES    checks a disk, an image or an exported memory layer
+//!   nobody-check same A B                  whether two disks hold the same, byte for byte
 //!
 //! It answers one JSON object. Exit codes: 0 clean, 1 something was found, 3 inconclusive, 2 it could not run.
 
 mod forms;
 mod module;
+mod same;
 mod scan;
 mod source;
 mod tables;
@@ -72,7 +74,13 @@ fn answer() -> Result<ExitCode, String> {
             let image = Image::open(path).map_err(|e| format!("opening {path}: {e}"))?;
             check(&image, format!("disk {path}"), false)
         }
-        _ => Err("usage: nobody-check regions | memory REGION | occupied REGION | disk PATH   (values on standard input)".into()),
+        ["same", one, other] => {
+            let open = |path: &str| Image::open(path).map_err(|e| format!("opening {path}: {e}"));
+            let told = same::compare(&open(one)?, &open(other)?);
+            println!("{}", serde_json::to_string_pretty(&told).map_err(|e| e.to_string())?);
+            Ok(ExitCode::from(told.code()))
+        }
+        _ => Err("usage: nobody-check regions | memory REGION | occupied REGION | disk PATH | same A B   (values on standard input)".into()),
     }
 }
 

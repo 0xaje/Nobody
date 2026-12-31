@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The faster lab: one machine on Boxd, which costs credit while it is awake. Needs the boxd CLI, signed in.
 #   lab/boxd.sh make            makes the machine and installs virtax and the example shop in it
-#   lab/boxd.sh sync PROGRAMS   copies the repository there, and the folder with nobody-check, nobody-clean, nobody_wipe.ko
+#   lab/boxd.sh sync PROGRAMS   copies the repository there, and the folder with nobody-check, -clean, -sever, nobody_wipe.ko
 #   lab/boxd.sh job [ARGS]      runs one whole job there
 #   lab/boxd.sh sleep           hibernates it: only its disk is paid for
 set -euo pipefail
@@ -10,7 +10,7 @@ name=${NOBODY_BOXD:-nobody-lab}
 on() { boxd machine exec "$name" -- "$@"; }
 sync() {
     tar -C "$here" --exclude=target --exclude=.git --exclude=.nobody -cz . | on 'mkdir -p ~/nobody && tar -xz -C ~/nobody'
-    [ -z "${1:-}" ] || tar -C "$1" -cz nobody-check nobody-clean nobody_wipe.ko | on 'mkdir -p ~/bin && tar -xz -C ~/bin && chmod 755 ~/bin/nobody-*'
+    [ -z "${1:-}" ] || tar -C "$1" -cz nobody-check nobody-clean nobody-sever nobody_wipe.ko | on 'mkdir -p ~/bin && tar -xz -C ~/bin && chmod 755 ~/bin/nobody-*'
 }
 case "${1:-}" in
 make)

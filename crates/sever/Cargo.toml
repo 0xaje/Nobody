@@ -1,0 +1,10 @@
+[package]
+name = "nobody-sever"
+version = "0.1.0"
+edition = "2021"
+description = "Merges a virtax machine's memory into a layer of its own, away from the layers of the machine it came from"
+license = "Apache-2.0"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"

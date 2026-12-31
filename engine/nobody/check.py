@@ -60,9 +60,9 @@ class Checker:
         for disk in point.disks:
             copy = cluster.client.disk.copy(disk.disk, name="nobody-inspect", wait=True).id
             made.append(copy)
-            before = _blocks(guest)
+            before = blocks(guest)
             cluster.client.machine.plug(inspector, virtax.BlockDevice(name="looked-at", disk=copy))
-            new = _wait_for_new(guest, before)
+            new = new_block(guest, before)
             answers.append(self._answer(*_detached(guest, f"/dev/{new}", values), f"disk {disk.name}"))
             cluster.client.machine.unplug(inspector, "looked-at")
         return answers
@@ -90,13 +90,13 @@ def _detached(guest: Guest, device: str, values: bytes, seconds: int = 900) -> t
     raise Inconclusive("the disk check did not end in time")
 
 
-def _blocks(guest: Guest) -> set[str]:
+def blocks(guest: Guest) -> set[str]:
     return set(guest.must("listing the inspector's disks", ["ls", "/sys/block"]).decode().split())
 
 
-def _wait_for_new(guest: Guest, before: set[str]) -> str:
+def new_block(guest: Guest, before: set[str]) -> str:
     for _ in range(50):
-        new = _blocks(guest) - before
+        new = blocks(guest) - before
         if len(new) == 1:
             return new.pop()
         guest.run(["sleep", "0.2"])

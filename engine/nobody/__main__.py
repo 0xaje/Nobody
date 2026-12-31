@@ -12,6 +12,7 @@ from . import policy
 from .check import Checker
 from .cluster import Cluster
 from .pipeline import Job
+from .sever import Severer
 
 
 def main() -> int:
@@ -30,6 +31,7 @@ def main() -> int:
             checker=Checker(str(given.programs / "nobody-check")),
             cleaner=given.programs / "nobody-clean",
             wiper=given.programs / "nobody_wipe.ko",
+            severer=Severer(given.programs / "nobody-sever"),
             checks=given.policy.parent,
             inspector_image=given.inspector_image,
             folder=given.jobs,

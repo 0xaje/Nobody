@@ -70,14 +70,20 @@ possible split that looked like chance led to this: 14 of a value's 16 bytes wer
 The outside map of used pages is older than the command that uses it. Starting that command made virtax's agent copy the
 old password into pages that were not on the map. Each round has a new map, and the rounds end when one finds nothing.
 
-## 12. Memory is separated with virtax's own merge (31 December 2026, tried by hand, not yet in the engine)
+## 12. A copy is separated by merging its memory and writing its disks anew (31 December 2026)
 
-The worker does not merge layers that another machine uses, but the host module does, and leaves them for the others. The
-worker takes the chain from the module when it starts. So `lab/merge-memory.py` merges all layers under the copy, and then
-the worker is restarted while the machines run on. On virtax 0.1.29 four layers became one in 43 ms, and a machine started from
-a point taken after that had only the copy's own layers under it, was healthy and showed the bug. Not checked yet: that
-the merged layer holds no hidden older value, and that all this still works with the source and its points gone.
+**Memory.** The worker does not merge layers that another machine uses, but its host module does, and leaves them for the
+others. `nobody-sever` asks the module for it, on the paused clean copy, just after a point was taken of it: then all the
+copy holds is in the layers that are merged. The worker takes the chain from the module when it starts, so it is restarted,
+which leaves the machines running. An old value under a newer page could stay in a layer unseen, so the check is made
+again on the merged layer alone. In a trial the source's layer alone gave 15,457 matches, and the merged one 0.
 
-Disks need something else. Virtax merges no disk layers that hold data (its issue 3053), and starts a machine from a point
-only with disks made of the point's own layers (`point_disks_refused` in its `cluster/src/apply.rs`). So a disk written anew
-from the clean contents is refused, unless virtax is patched to accept it.
+**Disks.** Virtax merges no disk layers that hold data (its issue 3053). So `nobody-clean rewrite` writes the clean disk to a
+new one, in a sealed machine, and `nobody-check same` compares the two byte for byte. Virtax starts a machine from a point
+only over disks made of the point's own layers, and refused the new disk: "the devices do not line up with the point".
+`patches/virtax` adds one narrow exception: a disk with the label `virtax.same-as` naming the point's disk. Size, readiness
+and "nothing written since" are judged as before, and without the label nothing changes. The cluster takes the word of
+whoever sets the label, so this is for operators only, and Nobody sets it only after the comparison.
+
+The final machine is then started, frozen, and only then checked: what is released is what was checked. With normal virtax
+such a job is refused with that reason. `separate_from_source: false` makes a copy that still rests on the source's layers.

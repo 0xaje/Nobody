@@ -1,0 +1,74 @@
+diff --git a/cluster/src/apply.rs b/cluster/src/apply.rs
+index 00374b6..1416b52 100644
+--- a/cluster/src/apply.rs
++++ b/cluster/src/apply.rs
+@@ -3601,6 +3601,12 @@ pub fn point_disks_refused<'a>(
+     })
+ }
+ 
++/// The label by which whoever may make a machine says that a disk of other
++/// layers holds, byte for byte, what the point's disk named in it holds. The
++/// cluster cannot see what layers hold, so it takes their word, as it does
++/// for what is written to any disk; the rest is judged as for a copy.
++const SAME_AS: &str = "virtax.same-as";
++
+ /// Whether `disk` is of the same size as the point's disk `own`, holds what
+ /// it holds and has nothing written to it since: its frozen layers, but for
+ /// those that hold nothing, are `own`'s, no worker has it or may still write
+@@ -3616,6 +3622,7 @@ fn holds_what_it_holds(state: &State, own: &str, disk: &str) -> bool {
+     if of_point.size != given.size {
+         return false;
+     }
++    let said_same = given.ready && given.labels.get(SAME_AS).is_some_and(|said| said == own);
+     let holding = |volume: &proto::Volume| -> Vec<String> {
+         volume
+             .chain
+@@ -3634,7 +3641,7 @@ fn holds_what_it_holds(state: &State, own: &str, disk: &str) -> bool {
+             .last()
+             .filter(|top| top.is() == Is::Live)
+             .is_none_or(|top| !pool::has_segments(state, &disk_layer(&top.layer)));
+-    unwritten && holding(given) == holding(of_point)
++    unwritten && (said_same || holding(given) == holding(of_point))
+ }
+ 
+ fn lines_up(point: &model::Point, ours: &[model::device::Kind]) -> Result<(), Refusal> {
+diff --git a/cluster/src/apply/point_tests/own_disks_tests.rs b/cluster/src/apply/point_tests/own_disks_tests.rs
+index a588547..a76203a 100644
+--- a/cluster/src/apply/point_tests/own_disks_tests.rs
++++ b/cluster/src/apply/point_tests/own_disks_tests.rs
+@@ -90,6 +90,35 @@ fn a_machine_from_a_point_is_not_made_over_a_disk_the_point_s_disk_is_not_in() {
+     assert_eq!(over(&state, "d2"), mismatch("boot"));
+ }
+ 
++fn labelled(state: &mut State, id: &str, same_as: &str) {
++    let mut found = disk_of(state, id);
++    found
++        .labels
++        .insert(String::from(SAME_AS), String::from(same_as));
++    let Ok(_) = state.put::<Disks>(found);
++}
++
++#[test]
++fn a_machine_from_a_point_is_made_over_a_disk_said_to_hold_the_same_as_the_point_s() {
++    let mut state = ready_point();
++    disk(&mut state, "d2");
++    labelled(&mut state, "d2", "p1-disk");
++    assert_eq!(over(&state, "d2"), None);
++    done::<proto::Placed>(apply(&mut state, point_machine("m2", "p1", "d2")));
++}
++
++#[test]
++fn a_disk_said_to_hold_the_same_as_another_point_s_or_written_since_is_refused() {
++    let mut state = ready_point();
++    disk(&mut state, "d2");
++    labelled(&mut state, "d2", "p0-disk");
++    assert_eq!(over(&state, "d2"), mismatch("boot"), "said of another disk");
++    copied(&mut state, "c1", "p1-disk");
++    labelled(&mut state, "c1", "p1-disk");
++    grant(&mut state, 5, Name::Disk(String::from("c1-live")));
++    assert_eq!(over(&state, "c1"), mismatch("boot"), "written since");
++}
++
+ #[test]
+ fn a_machine_from_a_point_is_not_made_over_a_copy_of_an_earlier_point_s_disk() {
+     let mut state = at(9);

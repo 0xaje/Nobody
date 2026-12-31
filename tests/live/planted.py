@@ -5,6 +5,7 @@ Run where virtax runs, from the engine's folder:   PYTHONPATH=. python ../tests/
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from nobody import policy
 from nobody.check import Checker
 from nobody.cluster import Cluster
 from nobody.pipeline import Job
+from nobody.sever import Severer
 
 PLANTS = {
     # A program that has the value among its variables, and never does anything with it.
@@ -28,11 +30,14 @@ PLANTS = {
 def refused(client: virtax.Client, path: Path, where: str) -> bool:
     programs = Path(os.environ.get("NOBODY_PROGRAMS", "/usr/local/bin"))
     job = Job(
-        policy=policy.load(path),
+        # A planted file is in the file cache too. A copy that is to be separated is refused for that before its disk is
+        # read, so the disk's check is tried on one that is not.
+        policy=dataclasses.replace(policy.load(path), separate=where != "disk"),
         cluster=Cluster(client),
         checker=Checker(str(programs / "nobody-check")),
         cleaner=programs / "nobody-clean",
         wiper=programs / "nobody_wipe.ko",
+        severer=Severer(programs / "nobody-sever"),
         checks=path.parent,
         inspector_image="docker.io/library/busybox:1.37-musl",
         folder=Path(tempfile.mkdtemp()),
@@ -50,7 +55,9 @@ def refused(client: virtax.Client, path: Path, where: str) -> bool:
     for left in job.tidy(keep=False):
         print(f"left behind: {left}", file=sys.stderr)
     stages = {s["stage"]: s for s in journal["stages"]}
-    seen = [stages["check memory"]["memory"]] if where == "memory" else stages["check disks"]["disks"]
+    # When the copy is separated, its memory is read first as the merged layer, and the job ends there.
+    memory = [s[key] for s, key in ((stages.get("separate memory", {}), "merged_layer"), (stages.get("check memory", {}), "memory")) if key in s]
+    seen = memory if where == "memory" else stages.get("check disks", {}).get("disks", [])
     matches = sum(s["matches"] for s in seen)
     print(f"{where}: {journal['result']}, the {where} check found {matches}: {journal.get('why')}", flush=True)
     return journal["result"] == "refused" and matches > 0

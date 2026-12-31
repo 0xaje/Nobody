@@ -227,6 +227,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nobody-sever"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
