@@ -7,7 +7,8 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 1. **Done on 31 December:** 4 of 4 whole jobs verified on Boxd, and `tests/live/planted.py` refused in memory and on disk.
    The Boxd lab has run virtax 0.1.29 since, as 0.1.27 could start a machine over another machine's memory. The laptop's
    lab still has 0.1.27. The kernel module works on both.
-2. **Separation** from the source: delete the source and its points, `merge`, `export`, a second cluster.
+2. **Separation** from the source: memory works by hand (decision 12, `lab/merge-memory.py`). Next a small virtax patch for the
+   disk, then both in the engine, then the checks again with the source and its points gone.
 3. **Signed evidence** (Nobody Proof), then the hard and failure tests, ten runs, and on through `SPEC.md`.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.

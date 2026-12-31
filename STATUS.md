@@ -19,6 +19,7 @@ Last updated 31 December 2026.
 | F38 values across pages | experimental | Finds values that a header of Postgres's log cuts in two (5 real ones found on a disk an earlier version had passed over). Unit tests. **Limit:** a part of a value whose other part is nowhere is not reported |
 | F13 bug preservation | experimental | Present in a verified copy. In a fork of a cleaned copy, absent after restarting listmonk, as in the original. Not tried against the public fix |
 | Machine record in the control plane | experimental | The copy's variables get the invented password, and the frozen point's record is checked: 0 values. Machines with secrets from a store are refused |
-| Everything else in F1 to F45 | not yet implemented | Specified in `SPEC.md`. That includes separation, signed evidence, the final CLI, API, web app and other databases |
+| Separation (F41, F42) | experimental, memory only | Tried by hand on virtax 0.1.29: a machine with none of the source's memory layers, healthy, bug present. Disks still share the source's layers, and virtax refuses a disk written anew. See decision 12 |
+| Everything else in F1 to F45 | not yet implemented | Specified in `SPEC.md`. That includes signed evidence, the final CLI, API, web app and other databases |
 
 No copy has been separated from its source or released yet. No virtax bug has been confirmed, so `bugs/` is empty.

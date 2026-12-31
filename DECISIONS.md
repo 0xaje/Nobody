@@ -69,3 +69,15 @@ possible split that looked like chance led to this: 14 of a value's 16 bytes wer
 
 The outside map of used pages is older than the command that uses it. Starting that command made virtax's agent copy the
 old password into pages that were not on the map. Each round has a new map, and the rounds end when one finds nothing.
+
+## 12. Memory is separated with virtax's own merge (31 December 2026, tried by hand, not yet in the engine)
+
+The worker does not merge layers that another machine uses, but the host module does, and leaves them for the others. The
+worker takes the chain from the module when it starts. So `lab/merge-memory.py` merges all layers under the copy, and then
+the worker is restarted while the machines run on. On virtax 0.1.29 four layers became one in 43 ms, and a machine started from
+a point taken after that had only the copy's own layers under it, was healthy and showed the bug. Not checked yet: that
+the merged layer holds no hidden older value, and that all this still works with the source and its points gone.
+
+Disks need something else. Virtax merges no disk layers that hold data (its issue 3053), and starts a machine from a point
+only with disks made of the point's own layers (`point_disks_refused` in its `cluster/src/apply.rs`). So a disk written anew
+from the clean contents is refused, unless virtax is patched to accept it.
