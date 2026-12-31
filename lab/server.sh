@@ -20,7 +20,17 @@ fetch() {
 }
 
 virtax() {
-    command -v vx >/dev/null || bash "$here/lab/install-virtax.sh" "$version" 40GiB
+    ! command -v vx >/dev/null || return 0
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq curl git jq iptables openssh-server >/dev/null
+    # virtax's installer reaches its host over ssh, also when that is this one.
+    sudo systemctl start ssh
+    # Docker, where it is installed, leaves forwarding closed, and virtax's machines need a way out while the shop is made.
+    if sudo iptables -n -L DOCKER-USER >/dev/null 2>&1; then
+        sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
+        sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    fi
+    bash "$here/lab/install-virtax.sh" "$version" 40GiB
 }
 
 programs() {
@@ -73,7 +83,12 @@ shop() {
 
 job() {
     . "$HOME/virtax.env"
-    NOBODY_PROGRAMS=$bin "$venv/bin/nobody" make shop-prod --policy "$here/examples/shop/privacy.yaml" --bug "$here/examples/shop/checks/bug.sh"
+    export NOBODY_PROGRAMS=$bin
+    "$venv/bin/nobody" make shop-prod --policy "$here/examples/shop/privacy.yaml" --bug "$here/examples/shop/checks/bug.sh"
+    local proof
+    proof=$(ls -t "$HOME"/.nobody/jobs/*.proof | head -1)
+    "$venv/bin/nobody" proof verify "$proof"
+    "$venv/bin/nobody" report "$proof" --out "${proof%.proof}.html"
 }
 
 for step in "${@:-all}"; do
