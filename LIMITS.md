@@ -23,6 +23,10 @@ and forms below. It is not a promise that no personal data is left.
 - SQLite: one file, in UTF-8. Refused: tables WITHOUT ROWID, rows longer than a page in a listed table, virtual tables such as
   full-text indexes, page checksums and encryption, an open transaction. Names of deleted people are found while their table still
   has the page they were on; their emails and phones wherever they are in the file or its log. Tried on a small app of our own.
+- MySQL 8.0.30 or newer with InnoDB, not MariaDB. Refused: an open transaction, compressed, encrypted or partitioned tables,
+  full-text indexes, histograms, indexes of expressions, rows longer than 7,000 bytes, a buffer pool over 1 GiB. Emails and phones
+  of deleted people are looked for in the server's own memory and files. Their names are only cleared away with old pages, and
+  nothing checks that none is left in the server's freed memory.
 - In Redis, emails and phones that no listed field has are found by their form. Names of people that only Redis has are not found.
 - Connected machines: two were tried, on one worker. Connections open between them are not kept.
 - The API has two tokens and no users. It is for one computer. Whoever may put files in its policies folder can run scripts in

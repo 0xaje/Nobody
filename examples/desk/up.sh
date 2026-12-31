@@ -13,8 +13,9 @@ net=$(vx network list --json | jq -r '(.networks? // .)[] | select(.name=="shop"
 [ -n "$net" ] || net=$(vx network create --name shop --json | jq -r .id)
 disk=$(vx disk from-image docker.io/library/$image --name "$name-boot" --json | jq -r .id)
 vx disk wait "$disk" >&2
+# The first process is a shell, as one has to clear away processes that ended: MySQL's installer waits for that.
 machine=$(vx machine create "$disk" --name "$name" --cpus 2 --memory $memory --net "eth0=$net" --known-as "eth0=$name" \
-    --env "DESK_TOKEN=$(secret)" ${2:+--env "MYSQL_DESK=$(secret)" --env "MYSQL_ROOT=$(secret)"} --command sleep --wait --json -- infinity | jq -r .id)
+    --env "DESK_TOKEN=$(secret)" ${2:+--env "MYSQL_DESK=$(secret)" --env "MYSQL_ROOT=$(secret)"} --command bash --wait --json -- -c 'sleep infinity & wait' | jq -r .id)
 mkdir "$work/desk"; cp inside/* ../shop/make_customers.py "$work/desk/"; cp -r checks "$work/desk/"
 tar -cz -C "$work" desk | vx machine exec --input "$machine" -- tar -xz -C /
 vx machine exec "$machine" -- bash "/desk/$start" >&2

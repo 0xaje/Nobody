@@ -145,3 +145,15 @@ that above), as an open file cannot be exchanged under a running app. The log ha
 the replacing and again after. Deleted rows stay in the log and in free pages, where no query shows them: `nobody-clean sqlite old`
 reads those pages by the file format. A piece of a row whose ends cannot be told stops the job. At the end SQLite compares every
 index with its table, and every listed column is read once more.
+
+## 21. MySQL: its own commands for old data, in place for the rest (31 December 2026)
+
+We tried it on a real server first, and looked for every value in its files and memory after each step. Rebuilding tables, emptying
+undo logs, dropping binary logs, making the redo log anew and filling the buffer pool removed all old values from the files and from
+the pages in memory. Scraps stayed in memory that the server had given back. So the cleaner also looks for anything like an email or a
+phone in the server's memory and files that no column has. Those go on the list, are replaced, and are checked from outside like the rest.
+
+Live values are replaced in place, so open connections go on. Each InnoDB page has a checksum, which the cleaner makes anew when the old
+one was right; at the end every page is read and compared. Three things would have broken quietly: the adaptive hash index finds
+rows by a hash of their old bytes, so it is off meanwhile; both logs have checksums over their contents, so new ones are started; and the
+server remembers a hash of each password it let in, so the old password would still have opened the copy until `FLUSH PRIVILEGES`.
