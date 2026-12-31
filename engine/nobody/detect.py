@@ -13,7 +13,7 @@ from .adapters.postgres import SYSTEM, Postgres
 from .forms import CARD, EMAIL, FORMS, PHONE, quoted
 
 if TYPE_CHECKING:
-    from .adapters.sqlite import SQLite
+    from .adapters import Database
 
 KINDS = ("email", "phone", "card", "name")
 # A name has no form of its own, so its column's name has to say it.
@@ -52,7 +52,7 @@ def columns(database: Postgres) -> list[tuple[str, str, str, str]]:
     return [tuple(row) for row in json.loads(said or "[]")]
 
 
-def look(database: Postgres | SQLite, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
+def look(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
     """The suspects, and the columns of kinds that were not looked into."""
     if not isinstance(database, Postgres):
         return look_here(database, wanted)
@@ -94,7 +94,7 @@ def look(database: Postgres | SQLite, wanted: tuple[str, ...]) -> tuple[list[Sus
     return found, passed_over
 
 
-def look_here(database: SQLite, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
+def look_here(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
     """The same for a database that cannot search by form itself: its columns are read whole, in the throwaway copy."""
     found, passed_over = [], []
     for table, column in database.columns():

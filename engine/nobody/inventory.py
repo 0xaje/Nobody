@@ -13,7 +13,6 @@ import bcrypt
 
 from . import invent
 from .adapters import Database, open_database
-from .adapters.postgres import scram
 from .adapters.redis import Redis
 from .cluster import Guest
 from .errors import Refused
@@ -155,8 +154,7 @@ def credential_pairs(guest: Guest, database: Database, wanted: Credential, known
     made = known.get(real) or invent.like(real, secrets.SystemRandom())
     out = {real: made}
     if wanted.role:
-        kept = database.role_secret(wanted.role)
-        out[kept] = scram(made, kept)
+        out |= database.role_secrets(wanted.role, real, made)
     if wanted.cache:
         # Redis keeps the hash of a password and not the password, but for its configuration.
         out[hashlib.sha256(real.encode()).hexdigest()] = hashlib.sha256(made.encode()).hexdigest()

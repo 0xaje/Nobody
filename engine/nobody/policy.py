@@ -138,15 +138,19 @@ def parse(text: str) -> Policy:
         database = _only("database", top["database"], {"kind", "file", "port"}, {"kind", "file", "port"})
         if not isinstance(database["file"], str) or not re.match(r"/[^\0\n?#]+\Z", database["file"]):
             raise BadPolicy("database.file must be a whole path")
+    elif kind == "mysql":
+        database = _only("database", top["database"], {"kind", "name", "user", "port", "secret"}, {"kind", "name", "user", "secret"})
+        if not isinstance(database["secret"], str) or not re.match(r"/[^\0\n]+\Z", database["secret"]):
+            raise BadPolicy("database.secret must be the whole path of the file with the user's password")
     elif kind == "postgres":
         database = _only("database", top["database"], {"kind", "name", "user", "port"}, {"kind", "name", "user"})
     else:
-        raise BadPolicy("database.kind must be postgres or sqlite: no other adapter exists yet")
+        raise BadPolicy("database.kind must be postgres, mysql or sqlite: no other adapter exists yet")
     database = dict(database)
-    port = database.pop("port", 5432)
+    port = database.pop("port", 3306 if kind == "mysql" else 5432)
     if not isinstance(port, int) or not 0 < port < 1 << 16:
         raise BadPolicy("database.port is not a port")
-    if not all(isinstance(v, str) and WORD.match(v) for k, v in database.items() if k != "file"):
+    if not all(isinstance(v, str) and WORD.match(v) for k, v in database.items() if k not in ("file", "secret")):
         raise BadPolicy("database has a name that is not a plain word")
     if not isinstance(top["fields"], list) or not top["fields"]:
         raise BadPolicy("fields must list at least one field")

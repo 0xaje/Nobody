@@ -1,0 +1,25 @@
+version: 1
+source: desk-mysql
+database: {kind: mysql, name: desk, user: root, secret: /desk/mysql-root}
+
+fields:
+  - customers.email
+  - customers.name
+  - customers.phone
+  - tickets.details.callback
+
+credentials:
+  - {name: database password, env: MYSQL_DESK, role: desk}
+  - {name: database owner's password, env: MYSQL_ROOT, role: root}
+  - {name: API token, env: DESK_TOKEN, hash: sha256, column: agents.token_hash, login: checks/login-token.sh}
+
+checks:
+  health: checks/health.sh
+  bug: checks/bug.sh
+keep: [/usr/bin/python3.12]
+
+require: {unread_pages: 0, matches: 0, separate_from_source: true}
+detect: [email, phone, card, name]
+# A ticket's text names its customer, whose email and name are listed above and so are replaced in it as well.
+reviewed: [tickets.details.text]
+expires_after: 24h

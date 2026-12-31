@@ -1,5 +1,5 @@
-"""A small help desk, made up for Nobody: customers write tickets, and an export makes a file of them. Python and SQLite,
-nothing else. GET /health, /customers, /tickets; POST /export and GET /export. All but /health need the API token.
+"""A small help desk, made up for Nobody: customers write tickets, and an export makes a file of them. Python and SQLite, or
+MySQL when /desk/mysql-password is there. GET /health, /customers, /tickets; POST /export and GET /export. All but /health need the API token.
 
 It has a bug on purpose, of a kind that is common: an export that meets a ticket it cannot read dies while it holds a
 lock. Every export after that waits for ever, until the program is started again. The rest goes on working.
@@ -19,17 +19,26 @@ own = threading.local()
 seen: dict[int, dict] = {}
 
 
-def database() -> sqlite3.Connection:
+def ask(sql: str, *given: object) -> list[tuple]:
     if not hasattr(own, "open"):
-        own.open = sqlite3.connect("/desk/desk.db", timeout=5)
-    return own.open
+        if os.path.exists("/desk/mysql-password"):
+            import pymysql
+
+            password = open("/desk/mysql-password").read().strip()
+            own.open = pymysql.connect(host="127.0.0.1", user="desk", password=password, database="desk", autocommit=True).cursor()
+        else:
+            own.open = sqlite3.connect("/desk/desk.db", timeout=5)
+    if isinstance(own.open, sqlite3.Connection):
+        return own.open.execute(sql, given).fetchall()
+    own.open.execute(sql.replace("?", "%s"), given)
+    return own.open.fetchall()
 
 
 def export() -> None:
     state["export"] = "waiting"
     exporting.acquire()
     state["export"] = "running"
-    lines = [f"{json.loads(details)['subject']},{email}" for email, details in database().execute("SELECT c.email, t.details FROM tickets t JOIN customers c ON c.id = t.customer")]
+    lines = [f"{json.loads(details)['subject']},{email}" for email, details in ask("SELECT c.email, t.details FROM tickets t JOIN customers c ON c.id = t.customer")]
     with open("/desk/export.csv", "w") as file:
         file.write("\n".join(lines))
     os.remove("/desk/export.csv")
@@ -47,7 +56,7 @@ class Desk(BaseHTTPRequestHandler):
 
     def allowed(self) -> bool:
         given = hashlib.sha256(self.headers.get("X-Token", "").encode()).hexdigest()
-        ok = database().execute("SELECT 1 FROM agents WHERE token_hash = ?", (given,)).fetchone() is not None
+        ok = bool(ask("SELECT 1 FROM agents WHERE token_hash = ?", given))
         if not ok:
             self.answer(401, "a token is needed")
         return ok
@@ -58,11 +67,11 @@ class Desk(BaseHTTPRequestHandler):
         if not self.allowed():
             return None
         if self.path == "/customers":
-            for number, email, name, phone in database().execute("SELECT id, email, name, phone FROM customers"):
+            for number, email, name, phone in ask("SELECT id, email, name, phone FROM customers"):
                 seen[number] = {"email": email, "name": name, "phone": phone}
             return self.answer(200, len(seen))
         if self.path == "/tickets":
-            return self.answer(200, database().execute("SELECT count(*) FROM tickets").fetchone()[0])
+            return self.answer(200, ask("SELECT count(*) FROM tickets")[0][0])
         if self.path == "/export":
             return self.answer(200, state["export"])
         return self.answer(404, "nothing here")
@@ -77,6 +86,6 @@ class Desk(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    keeps_open = sqlite3.connect("/desk/desk.db")
-    keeps_open.execute("SELECT count(*) FROM customers").fetchone()
+    # Kept open by the main thread as long as the desk runs.
+    ask("SELECT count(*) FROM customers")
     ThreadingHTTPServer(("0.0.0.0", 8000), Desk).serve_forever()

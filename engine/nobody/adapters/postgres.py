@@ -92,8 +92,10 @@ class Postgres:
         said = self.ask("sorting values", f"SELECT json_agg(v ORDER BY lower(v), v) FROM json_array_elements_text('{listed}') AS v")
         return json.loads(said)
 
-    def role_secret(self, role: str) -> str:
-        return self.ask("reading a role", f"SELECT rolpassword FROM pg_authid WHERE rolname = '{role}'")
+    def role_secrets(self, role: str, real: str, made: str) -> dict[str, str]:
+        """What the database keeps of a role's password, and what it is to keep of the new one."""
+        kept = self.ask("reading a role", f"SELECT rolpassword FROM pg_authid WHERE rolname = '{role}'")
+        return {kept: scram(made, kept)}
 
     def strangers(self, listed: set[str]) -> dict[str, list[str]]:
         """Nothing beside the fields: `values` already reads old versions of rows, with the column each is of."""

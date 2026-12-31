@@ -11,6 +11,8 @@
 //!   nobody-clean sqlite old FILE  what its log, its free pages and unused parts of pages hold: only for a machine that is
 //!                                 thrown away
 //!   nobody-clean innodb FOLDER    reads every page of MySQL's tables, and counts those with a wrong checksum
+//!   nobody-clean scraps PID FOLDER    what looks like an email or a phone in a server's memory and files, in base64:
+//!                                 only for a machine that is thrown away
 //!   nobody-clean reach WHERE...   tries to open a connection to each HOST:PORT, and says which it could
 //!
 //! `swap` first prints a public key, made for this run alone, and then reads the pairs sealed to it (a libsodium sealed
@@ -22,6 +24,7 @@ mod free;
 mod innodb;
 mod redis;
 mod rewrite;
+mod scraps;
 mod sqlite;
 mod swap;
 
@@ -63,10 +66,11 @@ fn main() -> ExitCode {
         Some("wipe") => wipe(&args[1..]),
         Some("rewrite") => rewrite::rewrite(&args[1..]),
         Some("redis") => in_redis(&args[1..]),
+        Some("scraps") if args.len() == 3 => scraps::all(&args[1], &args[2]),
         Some("innodb") if args.len() == 2 => innodb::check(&args[1]),
         Some("sqlite") => sqlite::run(&args[1..]),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | innodb FOLDER | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | innodb FOLDER | scraps PID FOLDER | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {
