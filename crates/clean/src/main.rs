@@ -7,6 +7,9 @@
 //!   nobody-clean redis rename PORT SECRET < SEALED   gives names in Redis that hold a value their new ones; SECRET is the
 //!                                 file with Redis's password, or -
 //!   nobody-clean redis whole PORT SECRET             looks up everything in Redis by name, and has its files written anew
+//!   nobody-clean sqlite ask FILE < SQL              asks a SQLite database, beside the app that has it open
+//!   nobody-clean sqlite old FILE  what its log, its free pages and unused parts of pages hold: only for a machine that is
+//!                                 thrown away
 //!   nobody-clean reach WHERE...   tries to open a connection to each HOST:PORT, and says which it could
 //!
 //! `swap` first prints a public key, made for this run alone, and then reads the pairs sealed to it (a libsodium sealed
@@ -17,6 +20,7 @@
 mod free;
 mod redis;
 mod rewrite;
+mod sqlite;
 mod swap;
 
 use serde::{Deserialize, Serialize};
@@ -57,8 +61,9 @@ fn main() -> ExitCode {
         Some("wipe") => wipe(&args[1..]),
         Some("rewrite") => rewrite::rewrite(&args[1..]),
         Some("redis") => in_redis(&args[1..]),
+        Some("sqlite") => sqlite::run(&args[1..]),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {

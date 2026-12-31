@@ -2,8 +2,8 @@
 
 Deadline: **2 January 2027, 23:59 CET**. Aim for 20:00. The last hand-in counts, so hand in early and again if something improves.
 
-- [ ] Register the team at https://virtax.dev/hackathon
-- [ ] Every member joins the Boxd Discord, channel #virtax-hackathon
+- [x] Register the team at https://virtax.dev/hackathon
+- [x] Every member joins the Boxd Discord, channel #virtax-hackathon
 - [ ] Star https://github.com/boxd-sh/virtax
 - [ ] Record the video, 3 minutes at most
 - [ ] Hand in at https://virtax.dev/hackathon/submit: the repository, and the video

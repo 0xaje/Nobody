@@ -33,4 +33,5 @@ def main() -> None:
     (folder / "broken.csv").write_text(text.getvalue() + 'last@example.test,"Broken "quote" here",{}\n', newline="\n")
 
 
-main()
+if __name__ == "__main__":
+    main()

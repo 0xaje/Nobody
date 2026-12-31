@@ -67,7 +67,7 @@ class Policy:
     source: str
     database: dict[str, str]
     port: int
-    """Where the database listens inside the machine."""
+    """Where the database listens inside the machine, or for SQLite the app."""
     fields: tuple[Field, ...]
     credentials: tuple[Credential, ...]
     health: str
@@ -132,13 +132,21 @@ def parse(text: str) -> Policy:
     )
     if top["version"] != 1:
         raise BadPolicy("version must be 1")
-    database = _only("database", top["database"], {"kind", "name", "user", "port"}, {"kind", "name", "user"})
-    if database["kind"] != "postgres":
-        raise BadPolicy("database.kind must be postgres: no other adapter exists yet")
+    kind = top["database"].get("kind") if isinstance(top["database"], dict) else None
+    if kind == "sqlite":
+        # No server listens, so the policy names a port of the app: the way the network is tried has to work somewhere.
+        database = _only("database", top["database"], {"kind", "file", "port"}, {"kind", "file", "port"})
+        if not isinstance(database["file"], str) or not re.match(r"/[^\0\n?#]+\Z", database["file"]):
+            raise BadPolicy("database.file must be a whole path")
+    elif kind == "postgres":
+        database = _only("database", top["database"], {"kind", "name", "user", "port"}, {"kind", "name", "user"})
+    else:
+        raise BadPolicy("database.kind must be postgres or sqlite: no other adapter exists yet")
+    database = dict(database)
     port = database.pop("port", 5432)
     if not isinstance(port, int) or not 0 < port < 1 << 16:
         raise BadPolicy("database.port is not a port")
-    if not all(isinstance(v, str) and WORD.match(v) for v in database.values()):
+    if not all(isinstance(v, str) and WORD.match(v) for k, v in database.items() if k != "file"):
         raise BadPolicy("database has a name that is not a plain word")
     if not isinstance(top["fields"], list) or not top["fields"]:
         raise BadPolicy("fields must list at least one field")
@@ -154,6 +162,8 @@ def parse(text: str) -> Policy:
         raise BadPolicy("detect can list email, phone, card and name")
     if not isinstance(reviewed, list) or not all(isinstance(r, str) for r in reviewed) or (reviewed and not detect):
         raise BadPolicy("reviewed lists columns by name, and goes with detect")
+    if kind == "sqlite" and any(isinstance(c, dict) and c.get("role") for c in top.get("credentials") or []):
+        raise BadPolicy("SQLite has no roles, so a credential needs login")
     cache = None
     if "cache" in top:
         given = _only("cache", top["cache"], {"kind", "port", "secret"}, {"kind"})

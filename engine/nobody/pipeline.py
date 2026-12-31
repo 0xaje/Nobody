@@ -18,7 +18,7 @@ from pathlib import Path
 import virtax
 
 from . import detect, evidence, inventory, record, recover, sever
-from .adapters.postgres import Postgres
+from .adapters import Database, open_database
 from .adapters.redis import Redis
 from .check import Checker
 from .cluster import Cluster, Guest
@@ -117,7 +117,7 @@ class Job:
         if credential.role:
             devices = self.cluster.client.machine.get(guest.machine).shape.devices
             address = next(d.address for d in devices if isinstance(d, virtax.NetDevice) and d.address)
-            return Postgres(guest, self.policy).accepts(str(address), credential.role, secret)
+            return open_database(guest, self.policy).accepts(str(address), credential.role, secret)
         program = (self.checks / credential.login).read_text(encoding="utf-8")
         done = guest.run(["bash", "-c", program], secret.encode() + b"\n", seconds=30)
         if done.code != 0 or done.text.strip() not in ("accepted", "refused"):
@@ -146,13 +146,13 @@ class Job:
 
     def alive(self, guest: Guest) -> set[str]:
         """The processes that must be the very same ones after cleaning."""
-        return self.programs(guest) | Postgres(guest, self.policy).alive()
+        return self.programs(guest) | open_database(guest, self.policy).alive()
 
     def look(self, source: str) -> dict[str, object]:
         """The source as it is now, by asking only. Its data and connections go on changing, as it is in use."""
         guest = Guest(self.cluster.client, source)
         placed = self.cluster.client.machine.get(source)
-        server = {line for line in Postgres(guest, self.policy).alive() if line.startswith("server ")}
+        server = {line for line in open_database(guest, self.policy).alive() if line.startswith("server ")}
         return {
             "configuration": evidence.digest([placed.shape, placed.inside, placed.labels]),
             "processes": sorted(self.programs(guest) | server),
@@ -251,7 +251,9 @@ class Job:
         """The search for personal data by itself, in a throwaway copy."""
         point = self.cluster.capture(self.cluster.find(self.policy.source).id, f"{self.id}-source")
         self.points.append(point.id)
-        return detect.look(Postgres(self.fork(point, "reader"), self.policy), self.policy.detect or detect.KINDS)
+        reader = self.fork(point, "reader")
+        self.equip(reader)
+        return detect.look(open_database(reader, self.policy), self.policy.detect or detect.KINDS)
 
     def find(self) -> None:
         self.source = self.cluster.find(self.policy.source)
@@ -265,10 +267,14 @@ class Job:
         told["point"] = self.point.id
         told["capture_seconds"] = round(time.monotonic() - began, 2)
 
+    def equip(self, guest: Guest) -> None:
+        """Puts the cleaner into a machine that is thrown away, where the database or the cache is read with it."""
+        if self.policy.cache or open_database(guest, self.policy).needs_cleaner:
+            guest.put("/run/nobody-clean", self.cleaner.read_bytes())
+
     def read(self) -> inventory.Read:
         self.reader = self.fork(self.point, "reader")
-        if self.policy.cache:
-            self.reader.put("/run/nobody-clean", self.cleaner.read_bytes())
+        self.equip(self.reader)
         return inventory.read(self.reader, self.policy)
 
     def judge(self, told: dict) -> None:
@@ -277,7 +283,7 @@ class Job:
         self.never = list(self.listed.pairs)
         if self.policy.detect:
             known = {*map(str, self.policy.fields), *(str(c.column) for c in self.policy.credentials), *self.policy.reviewed}
-            found, told["not_looked_into"] = detect.look(Postgres(reader, self.policy), self.policy.detect)
+            found, told["not_looked_into"] = detect.look(open_database(reader, self.policy), self.policy.detect)
             told["detected"] = {f"{s.field}: {s.kind}": s.rows for s in found}
             if missed := detect.unlisted(found, known):
                 raise Refused("columns look like personal data and are not in the policy: " + ", ".join(f"{s.field} ({s.kind}, {s.rows} rows)" for s in missed))
@@ -315,10 +321,12 @@ class Job:
             # First, as every command started in the copy is given the record's variables.
             told["variables_replaced"] = record.replace(self.cluster.client, copy.machine, listed.pairs)
             told.update(self.clean(copy, listed))
+            checked = told["indexes_checked"]
 
         with self.stage("test the app") as told:
             told["health"] = self.script(copy, self.policy.health)
-            told["indexes_checked"] = Postgres(copy, self.policy).whole()
+            # One that is asked through the cleaner was checked before the cleaner was removed.
+            told["indexes_checked"] = checked or open_database(copy, self.policy).whole(set(listed.pairs))
             if gone := kept - self.alive(copy):
                 raise Refused(f"{len(gone)} processes or open transactions are not the same any more")
             told["same_processes"] = len(kept)
@@ -442,12 +450,14 @@ class Job:
         return outside
 
     def clean(self, copy: Guest, listed: inventory.Inventory) -> dict:
-        database = Postgres(copy, self.policy)
+        database = open_database(copy, self.policy)
         database.ready()
         cache = Redis(copy, self.policy.cache) if self.policy.cache else None
         renamed = cache.rename(listed.for_cleaner()) if cache else None
         swapped = json.loads(copy.sealed("replacing values", ["/run/nobody-clean", "swap"], listed.for_cleaner(), seconds=180))
         database.settle()
+        # Now, as what follows clears away what the reading of every row leaves.
+        checked = database.whole(set(listed.pairs)) if database.needs_cleaner else None
         looked_up = cache.whole() if cache else None
         scrubbed = json.loads(copy.must("scrubbing", ["/run/nobody-clean", "scrub"], seconds=120))
         # The map is made after the replacing, so that a page freed later can only hold what was already replaced.
@@ -465,7 +475,7 @@ class Job:
         copy.put("/run/nobody-pages", self.checker.occupied(copy.machine))
         wiped.append(json.loads(copy.must("clearing the cleaner's traces", wipe, seconds=120)))
         copy.must("removing the cleaner", ["rm", "/run/nobody-clean", "/run/nobody-wipe.ko", "/run/nobody-pages"])
-        told = {"replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
+        told = {"indexes_checked": checked, "replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
         return told | ({"redis": {"renamed": renamed, "looked_up": looked_up}} if cache else {})
 
     def check_disks(self, point: virtax.Point, values: bytes) -> list[dict]:

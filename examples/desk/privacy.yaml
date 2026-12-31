@@ -1,0 +1,24 @@
+version: 1
+source: desk-prod
+# SQLite has no server. `port` is the desk's own, to see that the way the network is tried works in the copy.
+database: {kind: sqlite, file: /desk/desk.db, port: 8000}
+
+fields:
+  - customers.email
+  - customers.name
+  - customers.phone
+  - tickets.details.callback
+
+credentials:
+  - {name: API token, env: DESK_TOKEN, hash: sha256, column: agents.token_hash, login: checks/login-token.sh}
+
+checks:
+  health: checks/health.sh
+  bug: checks/bug.sh
+keep: [/usr/local/bin/python3.13]
+
+require: {unread_pages: 0, matches: 0, separate_from_source: true}
+detect: [email, phone, card, name]
+# A ticket's text names its customer, whose email and name are listed above and so are replaced in it as well.
+reviewed: [tickets.details.text]
+expires_after: 24h

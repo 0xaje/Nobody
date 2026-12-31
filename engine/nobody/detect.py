@@ -5,19 +5,17 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .adapters.postgres import SYSTEM, Postgres
+from .forms import CARD, EMAIL, FORMS, PHONE, quoted
+
+if TYPE_CHECKING:
+    from .adapters.sqlite import SQLite
 
 KINDS = ("email", "phone", "card", "name")
-EMAIL = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
-# With a plus or brackets, or in groups: a bare row of digits is more often a number of something else. Those without a
-# plus may not follow a colon, as times and addresses do.
-PHONE = (
-    r"((^|[^0-9A-Za-z.])\+[1-9][0-9 ().-]{6,16}[0-9]"
-    r"|(^|[^0-9A-Za-z.:-])(\([0-9]{2,4}\) ?[0-9]{3,4}[ -][0-9]{3,4}|0[0-9]{2,4}[ -][0-9]{3,4}[ -][0-9]{3,4}))($|[^0-9A-Za-z:-])"
-)
-CARD = r"(^|[^0-9])([2-6][0-9]{3}([ -]?[0-9]{4}){2}[ -]?[0-9]{1,7})($|[^0-9])"
 # A name has no form of its own, so its column's name has to say it.
 NAMED = re.compile(r"(^|_)(full|first|last|sur|given|family|middle|maiden|customer|contact|holder)_?name$|^(name|surname|fullname|firstname|lastname)$", re.I)
 PEOPLE = re.compile(r"(user|customer|client|person|people|member|subscriber|contact|employee|patient|account|profile)s?$", re.I)
@@ -54,12 +52,10 @@ def columns(database: Postgres) -> list[tuple[str, str, str, str]]:
     return [tuple(row) for row in json.loads(said or "[]")]
 
 
-def quoted(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
-def look(database: Postgres, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
+def look(database: Postgres | SQLite, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
     """The suspects, and the columns of kinds that were not looked into."""
+    if not isinstance(database, Postgres):
+        return look_here(database, wanted)
     found, passed_over = [], []
     for schema, table, column, kind in columns(database):
         place, name = f"{quoted(schema)}.{quoted(table)}", quoted(column)
@@ -96,6 +92,46 @@ def look(database: Postgres, wanted: tuple[str, ...]) -> tuple[list[Suspect], li
             }
             found += [Suspect(field, what, counts[what]) for what in wanted if counts[what]]
     return found, passed_over
+
+
+def look_here(database: SQLite, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
+    """The same for a database that cannot search by form itself: its columns are read whole, in the throwaway copy."""
+    found, passed_over = [], []
+    for table, column in database.columns():
+        rows: dict[str, list[str]] = {}
+        values = database.everything(table, column)
+        if any(isinstance(v, dict) for v in values):
+            passed_over.append(f"{table}.{column} (blob)")
+        for value in values:
+            for key, text in flat(value):
+                rows.setdefault(key, []).append(text)
+        for key, texts in rows.items():
+            counts = {
+                "email": sum(bool(FORMS["email"].search(t)) for t in texts),
+                "phone": sum(bool(FORMS["phone"].search(t)) for t in texts),
+                "card": sum(any(luhn(m[2]) for m in FORMS["card"].finditer(t)) for t in texts),
+                "name": sum(bool(t) for t in texts) if named_like_a_person(table, key or column) else 0,
+            }
+            label = ".".join(filter(None, (table, column, key)))
+            found += [Suspect(label, what, counts[what]) for what in wanted if counts[what]]
+    return found, passed_over
+
+
+def flat(value: object, key: str = "", inside: bool = False) -> Iterator[tuple[str, str]]:
+    """Each text and number of a value, with the key that it or the list it is in has. SQLite keeps JSON as text."""
+    if isinstance(value, str) and not inside and value.lstrip()[:1] in ("{", "["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    if isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool)):
+        yield key, str(value)
+    elif isinstance(value, list):
+        for one in value:
+            yield from flat(one, key, True)
+    elif isinstance(value, dict) and set(value) != {"bytes"}:
+        for name, one in value.items():
+            yield from flat(one, name, True)
 
 
 def unlisted(found: list[Suspect], known: set[str]) -> list[Suspect]:

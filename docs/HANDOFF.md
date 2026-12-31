@@ -4,7 +4,7 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. `killed.py` as a whole was started on the lab on 31 December, 18:55 Lagos time: its result is at the end of `~/last.log` there. If it says
+1. `killed.py` as a whole was started on the lab on 31 December, 18:25 Lagos time: its result is at the end of `~/last.log` there. If it says
    PASSED, say so in `STATUS.md` (Recovery) and in the README.
 2. The second public run (53006780421) tests the newer code from nothing: see the repository's Actions page.
 3. The rest of `SPEC.md`: MySQL and SQLite, SDKs, CI, teams.

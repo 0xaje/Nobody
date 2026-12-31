@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 import bcrypt
 
 from . import invent
-from .adapters.postgres import Postgres, scram
+from .adapters import Database, open_database
+from .adapters.postgres import scram
 from .adapters.redis import Redis
 from .cluster import Guest
 from .errors import Refused
@@ -58,18 +59,22 @@ class Read:
 
     guest: Guest
     policy: Policy
-    database: Postgres
+    database: Database
     columns: list[tuple[Field, list[str], bool]] = field(repr=False)
     """Each field with its values, and whether an index is in their order."""
-    cached: dict[str, list[str]] = field(repr=False)
+    beside: list[tuple[str, str, list[str]]] = field(repr=False)
+    """What no field has: where it was, its kind, and the values."""
 
 
 def read(guest: Guest, policy: Policy) -> Read:
     """Reads the inventory fork, which is then thrown away: reading leaves values where they were not before."""
-    database = Postgres(guest, policy)
+    database = open_database(guest, policy)
     columns = [(f, database.values(f), database.indexed(f)) for f in policy.fields]
     known = {value for _, values, _ in columns for value in values}
-    return Read(guest, policy, database, columns, Redis(guest, policy.cache).strangers(known) if policy.cache else {})
+    beside = [("only in old pages", kind, values) for kind, values in database.strangers(known).items()]
+    if policy.cache:
+        beside += [("only in Redis", kind, values) for kind, values in Redis(guest, policy.cache).strangers(known).items()]
+    return Read(guest, policy, database, columns, beside)
 
 
 def decide(reads: list[Read]) -> list[Inventory]:
@@ -78,9 +83,9 @@ def decide(reads: list[Read]) -> list[Inventory]:
     for one in out[1:]:
         one.pairs, one.kinds = out[0].pairs, out[0].kinds
     columns = [(read.database, str(f), values, ordered, told) for read, told in zip(reads, out) for f, values, ordered in read.columns]
-    cached = [(kind, values, told) for read, told in zip(reads, out) for kind, values in read.cached.items()]
+    beside = [(where, kind, values, told) for read, told in zip(reads, out) for where, kind, values in read.beside]
     # An invented value may be none of these, wherever it is.
-    real = {v for _, _, values, _, _ in columns for v in values} | {v for _, values, _ in cached for v in values}
+    real = {v for _, _, values, _, _ in columns for v in values} | {v for _, _, values, _ in beside for v in values}
 
     def make(what: str, kind: str, values: list[str], ordered: bool) -> dict[str, str]:
         try:
@@ -109,7 +114,7 @@ def decide(reads: list[Read]) -> list[Inventory]:
             told.add(name, _kind(own), {v: made[v] for v in own})
     for what, kind, values, told in [
         *((name, _kind(values), values, told) for _, name, values, ordered, told in columns if not ordered),
-        *((f"only in Redis: {kind}", "email" if kind == "email" else "text", values, told) for kind, values, told in cached),
+        *((f"{where}: {kind}", "email" if kind == "email" else "text", values, told) for where, kind, values, told in beside),
     ]:
         made = make(what, kind, [v for v in values if v not in told.pairs], False)
         told.add(what, kind, {v: told.pairs.get(v) or made[v] for v in values})
@@ -141,7 +146,7 @@ def shared(inventories: list[Inventory]) -> int:
     return sum(n > 1 for n in count.values())
 
 
-def credential_pairs(guest: Guest, database: Postgres, wanted: Credential, known: dict[str, str]) -> dict[str, str]:
+def credential_pairs(guest: Guest, database: Database, wanted: Credential, known: dict[str, str]) -> dict[str, str]:
     source = ["cat", wanted.file] if wanted.file else ["printenv", wanted.env or ""]
     real = guest.must(f"reading {wanted.name}", source).decode().strip()
     if len(real) < 12 or not real.isascii():

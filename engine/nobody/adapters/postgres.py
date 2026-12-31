@@ -26,6 +26,8 @@ SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
 
 
 class Postgres:
+    needs_cleaner = False
+
     def __init__(self, guest: Guest, policy: Policy) -> None:
         self.guest, self.policy = guest, policy
 
@@ -93,6 +95,10 @@ class Postgres:
     def role_secret(self, role: str) -> str:
         return self.ask("reading a role", f"SELECT rolpassword FROM pg_authid WHERE rolname = '{role}'")
 
+    def strangers(self, listed: set[str]) -> dict[str, list[str]]:
+        """Nothing beside the fields: `values` already reads old versions of rows, with the column each is of."""
+        return {}
+
     # In forks that are thrown away.
 
     def accepts(self, address: str, role: str, password: str) -> bool:
@@ -134,7 +140,7 @@ class Postgres:
             "ANALYZE;\nCHECKPOINT;\nSELECT pg_switch_wal();\nCHECKPOINT;",
         )
 
-    def whole(self) -> int:
+    def whole(self, real: set[str]) -> int:
         """Has amcheck compare every ordered index of the tables with the rows' order. Returns how many there were."""
         names = ", ".join(f"'{t}'::regclass" for t in self.tables)
         said = self.ask(

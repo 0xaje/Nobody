@@ -8,15 +8,13 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 
-from .. import detect
+from .. import forms
 from ..cluster import Guest
 from ..errors import Inconclusive, Refused
 from ..policy import Cache
 
 CLEANER = "/run/nobody-clean"
-FOUND = {"email": re.compile(detect.EMAIL), "phone": re.compile(detect.PHONE)}
 
 
 class Redis:
@@ -31,13 +29,8 @@ class Redis:
         known, out = {v.lower() for v in listed}, {}
         for line in said.split():
             text = base64.b64decode(line).decode("utf-8", errors="replace")
-            for kind, form in FOUND.items():
-                for match in form.finditer(text):
-                    # The form of a phone takes in the character before and the one after.
-                    value = match[0] if kind == "email" else next(g for g in re.findall(r"[+(0-9][0-9 ().-]+[0-9]", match[0]))
-                    # A listed one behind other text, as in user-ada@..., is replaced where it is.
-                    if not any(value[n:].lower() in known for n in range(len(value))):
-                        out.setdefault(kind, set()).add(value)
+            for kind, values in forms.strangers(text, known).items():
+                out.setdefault(kind, set()).update(values)
         return {kind: sorted(values) for kind, values in out.items()}
 
     def accepts(self, password: str) -> bool:
