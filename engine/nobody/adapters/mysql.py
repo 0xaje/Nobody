@@ -295,7 +295,10 @@ def sha2(password: str, like: str, *, new: bool = False) -> str:
     if not match:
         raise Refused("a user's password is kept in an unknown form")
     salt = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20)) if new else match[2]
-    word, grains, rounds = password.encode(), salt.encode(), int(match[1], 16) * 1000
+    return f"$A${match[1]}${salt}{crypt(password.encode(), salt.encode(), int(match[1], 16) * 1000)}"
+
+
+def crypt(word: bytes, grains: bytes, rounds: int) -> str:
     other = hashlib.sha256(word + grains + word).digest()
     first = word + grains + (other * (len(word) // 32 + 1))[: len(word)]
     left = len(word)
@@ -311,7 +314,7 @@ def sha2(password: str, like: str, *, new: bool = False) -> str:
     for a, b, c in ORDER:
         out += _letters(now[a] << 16 | now[b] << 8 | now[c], 4)
     out += _letters(now[31] << 8 | now[30], 3)
-    return f"$A${match[1]}${salt}{out.decode()}"
+    return out.decode()
 
 
 ORDER = [(0, 10, 20), (21, 1, 11), (12, 22, 2), (3, 13, 23), (24, 4, 14), (15, 25, 5), (6, 16, 26), (27, 7, 17), (18, 28, 8), (9, 19, 29)]
