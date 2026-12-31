@@ -19,4 +19,4 @@
 
 **Test that proves it is solved:** `tests/unit/test_serve.py`, whose stand-in now refuses as the command does, and `tests/live/api.py`.
 
-**Status:** fixed; the live test is being repeated
+**Status:** solved
