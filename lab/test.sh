@@ -7,7 +7,7 @@ MSYS_NO_PATHCONV=1 exec wsl.exe -d nobody-lab -u root -- sh -s -- "$here" "$@" <
 set -eu
 unit=$(mktemp -d /root/unit.XXXXXX)
 trap 'rm -rf "$unit"' EXIT
-tar -C "$1" --exclude=target --exclude=.git --exclude=.nobody --exclude=results -cf - . | tar -xf - -C "$unit"
+tar -C "$1" --exclude=target --exclude=.git --exclude=.nobody --exclude='results/20*' -cf - . | tar -xf - -C "$unit"
 shift
 cd "$unit"
 /root/venv/bin/ruff check --select F engine ci sdk tests

@@ -215,6 +215,22 @@ class Nobody:
         """Do it at the next moment."""
         return self.call("POST", f"/v1/schedules/{self._name(name)}/now")
 
+    def job_pdf(self, job: str) -> dict:
+        """The same as a PDF."""
+        return self.call("GET", f"/v1/jobs/{self._name(job)}/pdf")
+
+    def job_evidence(self, job: str) -> dict:
+        """What the signed file says, and what nobody-proof says of it."""
+        return self.call("GET", f"/v1/jobs/{self._name(job)}/evidence")
+
+    def challenges(self) -> dict:
+        """Attacks on Nobody's own defences, and whether they stood."""
+        return self.call("GET", "/v1/challenges")
+
+    def add_challenge(self, *, job: str | None = None) -> dict:
+        """Attack the checker with invented values, and a job's signed file if one is named."""
+        return self.call("POST", "/v1/challenges", {"job": job})
+
     def job_map(self, job: str) -> dict:
         """Its memory page by page, before and after: what holds anything, where values were, and whose pages they are."""
         return self.call("GET", f"/v1/jobs/{self._name(job)}/map")

@@ -4,6 +4,7 @@ on, which programs run, and which files there are. Compared before and after cle
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import Counter
 
 from .adapters import open_database
@@ -55,7 +56,9 @@ def changes(before: dict, after: dict, may: tuple[str, ...] = ()) -> list[dict]:
 def brief(state: dict) -> dict:
     """For the evidence: a file's name can be a customer's, so files are a count and a digest."""
     listing = "\n".join(f"{k} {v}" for k, v in sorted(state["files"].items()))
-    return {k: state[k] for k in ("tables", "ports", "programs")} | {"files": len(state["files"]), "files_digest": hashlib.sha256(listing.encode()).hexdigest()}
+    out = {k: state[k] for k in ("tables", "ports", "programs")} | {"files": len(state["files"]), "files_digest": hashlib.sha256(listing.encode()).hexdigest()}
+    # One number for all of it: two copies with the same one are in the same state, as far as is looked.
+    return out | {"fingerprint": hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()}
 
 
 def briefly(found: list[dict]) -> list[dict]:

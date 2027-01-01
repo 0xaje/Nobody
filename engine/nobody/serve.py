@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-from . import captures, environments, evidence, fixes, hooks, incidents, library, people, policies, policy, recover, release, report, schedules, sso, workspaces
+from . import captures, challenge, environments, evidence, fixes, hooks, incidents, library, pdf, people, policies, policy, recover, release, report, schedules, sso, workspaces
 from .errors import Refused
 
 NAME = people.NAME
@@ -197,6 +197,16 @@ class Service:
             raise Problem(404, "this job has no signed file")
         said = evidence.verify(self.programs / "nobody-proof", file, self.key.with_name(self.key.name + ".pub"), self.jobs / "revoked")
         return file, people.held(said, file, self.jobs)
+
+    def evidence(self, job: str) -> dict:
+        file, said = self.judged(job)
+        if not said["genuine"]:
+            raise Problem(409, "the signed file is not genuine: " + "; ".join(said["why"]))
+        return {"evidence": release.signed(file), "said": said}
+
+    def pdf(self, job: str) -> bytes:
+        told = self.evidence(job)
+        return pdf.page(told["evidence"], told["said"])
 
     def map(self, job: str) -> dict:
         self.journal(job)
@@ -434,6 +444,10 @@ ROUTES: list[Route] = [
     Route("GET", "/v1/jobs/{job}/verify", "read", "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(*m)[1])),
     Route("GET", "/v1/jobs/{job}/proof", "read", "The signed file", lambda s, m, b, k: (200, s.judged(*m)[0].read_bytes())),
     Route("GET", "/v1/jobs/{job}/report", "read", "A page made from the signed file", lambda s, m, b, k: (200, s.page(*m))),
+    Route("GET", "/v1/jobs/{job}/pdf", "read", "The same as a PDF", lambda s, m, b, k: (200, s.pdf(*m))),
+    Route("GET", "/v1/jobs/{job}/evidence", "read", "What the signed file says, and what nobody-proof says of it", lambda s, m, b, k: (200, s.evidence(*m))),
+    Route("GET", "/v1/challenges", "read", "Attacks on Nobody's own defences, and whether they stood", lambda s, m, b, k: (200, {"challenges": sorted(challenge.records(s.home).all(), key=lambda r: -r["at"])})),
+    Route("POST", "/v1/challenges", "make", "Attack the checker with invented values, and a job's signed file if one is named", lambda s, m, b, k: (201, s.now("challenge", "run", *([b["job"]] if "job" in b else []), fine=(0, 1))), {"job?": "name"}),
     Route("GET", "/v1/jobs/{job}/map", "read", "Its memory page by page, before and after: what holds anything, where values were, and whose pages they are", lambda s, m, b, k: (200, s.map(*m))),
     Route("POST", "/v1/jobs/{job}/open", "open", "Read the copy again and start a sealed machine from it", lambda s, m, b, k: (200, s.open(*m))),
     Route("POST", "/v1/jobs/{job}/close", "open", "Remove the machine that an open made", lambda s, m, b, k: (200, s.close(*m))),

@@ -58,11 +58,12 @@ def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def software(programs: Iterable[Path], client: virtax.Client) -> dict:
+def software(programs: Iterable[Path], client: virtax.Client, plugin: dict[str, str] | None = None) -> dict:
     build = client.cluster.version().build
     return {
         "programs": {p.name: file_digest(p) for p in programs},
         "engine": digest({p.relative_to(Path(__file__).parent).as_posix(): file_digest(p) for p in Path(__file__).parent.rglob("*.py")}),
+        **({"adapter": plugin} if plugin else {}),
         "virtax": plain(build),
         "kernel": platform.release(),
         "processors": os.cpu_count(),
@@ -83,7 +84,8 @@ def build(journal: dict, *, ends_after: float, policy: dict, software: dict, art
         "memory_before": stages.get("before cleaning", {}).get("memory"),
         "memory": stages.get("check memory", {}).get("memory"),
         "disks": stages.get("check disks", {}).get("disks"),
-        "detection": of("inventory", "detected", "not_looked_into", "secrets_not_named"),
+        "detection": of("inventory", "detected", "not_looked_into", "secrets_not_named", "archives"),
+        "own_checks": {"source": stages.get("inventory", {}).get("own_checks"), "copy": stages.get("test the bug", {}).get("own_checks")},
         "state": {
             "before": stages.get("inventory", {}).get("state"),
             "after": stages.get("clean", {}).get("state"),

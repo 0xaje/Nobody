@@ -173,6 +173,28 @@ LOGS = r"""find /var/log /tmp /app /data /srv -xdev -type f \( -name '*.log' -o 
 while read -r f; do case "$f" in *.gz) n=$(zcat "$f" 2>/dev/null | grep -cE "$1");; *) n=$(grep -cE "$1" "$f" 2>/dev/null);; esac; [ "${n:-0}" -gt 0 ] && echo "$n $f"; done; true"""
 
 
+ARCHIVES = r"""
+find / -xdev -type f \( -name '*.gz' -o -name '*.tgz' -o -name '*.zip' -o -name '*.bz2' -o -name '*.xz' -o -name '*.zst' \) -size -262144k \
+  ! -path '/proc/*' ! -path '/sys/*' ! -path '/usr/share/*' ! -path '/usr/lib/*' ! -path '/lib/*' 2>/dev/null | head -500 | while read -r f; do
+  case "$f" in *.gz|*.tgz) o=zcat;; *.zip) o='unzip -p';; *.bz2) o=bzcat;; *.xz) o=xzcat;; *.zst) o='zstd -dc';; esac
+  command -v ${o%% *} >/dev/null && $o "$f" >/dev/null 2>&1 || { echo "closed $f"; continue; }
+  if $o "$f" 2>/dev/null | grep -aiqF -f /run/nobody-list; then echo "holds $f"; else echo "clean $f"; fi
+done; true"""
+
+
+def archives(guest: Guest, values: list[str]) -> dict[str, list[str]]:
+    """Compressed files, where the outside check cannot see: those that hold a listed value, those with none, and those that could
+    not be opened. In the throwaway copy only, as the list is written there."""
+    long = [v for v in values if len(v) >= 6 and "\n" not in v]
+    guest.put("/run/nobody-list", ("\n".join(long) + "\n").encode())
+    said = guest.must("looking into compressed files", ["sh", "-c", ARCHIVES], seconds=300).decode(errors="replace")
+    out: dict[str, list[str]] = {"holds": [], "clean": [], "closed": []}
+    for how, _, path in (line.partition(" ") for line in said.splitlines()):
+        if how in out:
+            out[how].append(path)
+    return out
+
+
 def secrets_in(guest: Guest) -> list[str]:
     """Where the machine seems to keep secrets: variables, arguments and files by name, never what is in them. A throwaway copy
     only, as looking reads them."""

@@ -5,6 +5,7 @@ check, the app, the bug and the network all passed for one frozen point."""
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import secrets
@@ -18,6 +19,7 @@ from pathlib import Path
 import virtax
 
 from . import compare, detect, evidence, inventory, record, people, recover, sever, state
+from .adapters import digest as adapter_digest
 from .adapters import open_database
 from .adapters.redis import Redis
 from .check import Checker
@@ -33,6 +35,12 @@ PROCESSES = (
 )
 """Process number, start time in ticks since the machine began, and program. After the name in brackets, /proc/PID/stat
 goes on with field 3, so that the start time, field 22, is the 20th."""
+
+
+DROP = """for f in $1; do
+  [ -f "$f" ] && [ ! -L "$f" ] || continue
+  dd if=/dev/zero of="$f" bs=65536 count=$(( ($(wc -c <"$f") + 65535) / 65536 )) conv=notrunc,fsync 2>/dev/null && rm -f "$f" && echo "$f" || exit 1
+done"""
 
 
 @dataclass
@@ -117,6 +125,23 @@ class Job:
         if done.code != 0:
             raise Refused(f"{name} failed in the copy, with exit code {done.code}")
         return done.text.strip()
+
+    def own_checks(self, guest: Guest, before: dict | None = None) -> dict:
+        """The policy's further scripts. What those of `same` say is only compared, as it could name somebody."""
+        out, self.said = {}, {} if before is None else self.said
+        for name in self.policy.also:
+            began = time.monotonic()
+            self.script(guest, name, 120)
+            out[name] = {"passed": True, "seconds": round(time.monotonic() - began, 3)}
+        for name in self.policy.same:
+            began = time.monotonic()
+            said = self.script(guest, name, 120)
+            out[name] = {"passed": True, "seconds": round(time.monotonic() - began, 3)}
+            if before is None:
+                self.said[name] = said
+            elif said != self.said[name]:
+                raise Refused(f"{name} does not say the same in the copy as in the source")
+        return out
 
     def accepts(self, guest: Guest, credential: Credential, secret: str) -> bool:
         if credential.cache and self.policy.cache:
@@ -263,11 +288,12 @@ class Job:
             "regression": self.policy.regression,
             "health_check": evidence.file_digest(self.checks / self.policy.health),
             "bug_check": evidence.file_digest(self.checks / self.policy.bug),
+            "own_checks": {name: evidence.file_digest(self.checks / name) for name in (*self.policy.also, *self.policy.same)},
         }
 
     def software(self) -> dict:
         programs = [self.cleaner, self.wiper, Path(self.checker.program), self.severer.program, self.signer.program]
-        return evidence.software(programs, self.cluster.client)
+        return evidence.software(programs, self.cluster.client, {self.policy.database["kind"]: adapter_digest(self.policy.plugin)} if self.policy.plugin else None)
 
     def detect(self) -> tuple[list[detect.Suspect], list[str]]:
         """The search for personal data by itself, in a throwaway copy."""
@@ -328,6 +354,10 @@ class Job:
         told["secrets_not_named"] = detect.unnamed(seen, self.policy)
         if self.policy.secrets_listed and told["secrets_not_named"]:
             raise Refused("the source keeps secrets that the policy does not name: " + ", ".join(told["secrets_not_named"][:12]))
+        packed = detect.archives(reader, self.never)
+        told["archives"] = {how: len(paths) for how, paths in packed.items()}
+        if kept := [p for p in packed["holds"] if not any(fnmatch.fnmatch(p, d) for d in self.policy.drop)]:
+            raise Refused("compressed files hold listed values, and the policy does not drop them: " + ", ".join(kept[:12]))
         told["shape"] = self.shape(reader)
         self.state = state.take(reader, self.policy)
         told["state"] = state.brief(self.state)
@@ -336,6 +366,7 @@ class Job:
         told["health_seconds"] = round(time.monotonic() - began, 3)
         # The reader is thrown away, so the bug can be tried in it. Without it here, keeping it would prove nothing.
         told["bug"] = self.script(reader, self.policy.bug, 90)
+        told["own_checks"] = self.own_checks(reader)
         told["copys_credentials_refused"] = self.keys_fit(reader, self.listed, copy=False)
         self.drop(reader)
         if told["bug"] != "present":
@@ -393,7 +424,7 @@ class Job:
             # First, as every command started in the copy is given the record's variables.
             told["variables_replaced"] = record.replace(self.cluster.client, copy.machine, listed.pairs)
             told.update(self.clean(copy, listed))
-            told["state"], told["changes"] = state.brief(self.after), state.briefly(changed := state.changes(self.state, self.after, self.policy.may_change))
+            told["state"], told["changes"] = state.brief(self.after), state.briefly(changed := state.changes(self.state, self.after, (*self.policy.may_change, *self.dropped)))
             if self.policy.same_state and (lost := [c["what"] for c in changed if c["how"] == "lost"]):
                 raise Refused("the copy lost more than its values: " + ", ".join(lost[:12]))
             checked = told["indexes_checked"]
@@ -438,6 +469,7 @@ class Job:
             trial = self.fork(candidate, "trial")
             told["health"] = self.script(trial, self.policy.health)
             told["bug"] = self.script(trial, self.policy.bug, 90)
+            told["own_checks"] = self.own_checks(trial, before={})
             told["own_credentials_accepted"] = self.keys_fit(trial, listed, copy=True)
             self.drop(trial)
             if told["bug"] != "present":
@@ -547,6 +579,7 @@ class Job:
         swapped = json.loads(copy.sealed("replacing values", ["/run/nobody-clean", "swap"], listed.for_cleaner(), seconds=180))
         database.settle()
         renewed = inventory.renew(copy) if self.policy.identity else None
+        self.dropped = [f for d in self.policy.drop for f in copy.must(f"dropping {d}", ["sh", "-c", DROP, "-", d], seconds=300).decode(errors="replace").splitlines()]
         # So that nobody takes its people for real ones. A machine without /etc goes without.
         copy.run(["sh", "-c", "cat >/etc/nobody-copy"], f"Made by Nobody, {self.id}. Every customer in this machine is invented.\n".encode())
         # Now, as what follows clears away what the reading of every row leaves.
@@ -570,7 +603,7 @@ class Job:
         copy.put("/run/nobody-pages", self.checker.occupied(copy.machine))
         wiped.append(json.loads(copy.must("clearing the cleaner's traces", wipe, seconds=120)))
         copy.must("removing the cleaner", ["rm", "/run/nobody-clean", "/run/nobody-wipe.ko", "/run/nobody-pages"])
-        told = {"indexes_checked": checked, "host_keys_new": renewed, "replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
+        told = {"indexes_checked": checked, "host_keys_new": renewed, "files_dropped": len(self.dropped), "replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
         return told | ({"redis": {"renamed": renamed, "looked_up": looked_up}} if cache else {})
 
     def check_disks(self, point: virtax.Point, values: bytes) -> list[dict]:

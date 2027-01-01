@@ -128,7 +128,7 @@ def looked(path: Path, home: Path) -> dict:
     """Whether a policy can be used, and if not, why."""
     try:
         one = policy.load(path)
-        missing = [s for s in [one.health, one.bug, one.together, *(c.login for c in one.credentials)] if s and not (path.parent / s).exists()]
+        missing = [s for s in [one.health, one.bug, one.together, *one.also, *one.same, *(c.login for c in one.credentials)] if s and not (path.parent / s).exists()]
         wrong = [f"there is no script {s}" for s in missing] + broken(one, rules(home))
         return {"name": path.stem, "source": one.source, "digest": one.digest, "from": [p.name for p in policy.chain(path)[1:]], "wrong": wrong, "policy": plain(one)}
     except (policy.BadPolicy, OSError) as why:
@@ -150,7 +150,7 @@ def write(folder: Path, name: str, text: str, home: Path) -> dict:
         if said["wrong"]:
             raise Refused("; ".join(said["wrong"]))
         one = policy.load(trial)
-        for script in filter(None, [one.health, one.bug, one.together, *(c.login for c in one.credentials)]):
+        for script in filter(None, [one.health, one.bug, one.together, *one.also, *one.same, *(c.login for c in one.credentials)]):
             if not (folder / script).resolve().is_relative_to(folder.resolve()):
                 raise Refused(f"{script} is outside the folder of the policies")
         trial.replace(path)

@@ -201,6 +201,22 @@ export class Nobody {
   async nowSchedule(name: string): Promise<Record<string, unknown>> {
     return this.#json("POST", `/v1/schedules/${this.#name(name)}/now`);
   }
+  /** The same as a PDF. */
+  async jobPdf(job: string): Promise<Record<string, unknown>> {
+    return this.#json("GET", `/v1/jobs/${this.#name(job)}/pdf`);
+  }
+  /** What the signed file says, and what nobody-proof says of it. */
+  async jobEvidence(job: string): Promise<Record<string, unknown>> {
+    return this.#json("GET", `/v1/jobs/${this.#name(job)}/evidence`);
+  }
+  /** Attacks on Nobody's own defences, and whether they stood. */
+  async challenges(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/challenges");
+  }
+  /** Attack the checker with invented values, and a job's signed file if one is named. */
+  async addChallenge(body: { job?: string } = {}): Promise<Record<string, unknown>> {
+    return this.#json("POST", "/v1/challenges", body);
+  }
   /** Its memory page by page, before and after: what holds anything, where values were, and whose pages they are. */
   async jobMap(job: string): Promise<Record<string, unknown>> {
     return this.#json("GET", `/v1/jobs/${this.#name(job)}/map`);

@@ -15,7 +15,7 @@ import yaml
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 DETECTS = ("email", "phone", "card", "name")
 REQUIRE = ("approval", "no_step_back", "same_state", "separate_from_source", "secrets_listed")
-JOINED = ("fields", "detect", "reviewed", "watch", "keep", "may_change")
+JOINED = ("fields", "detect", "reviewed", "watch", "keep", "may_change", "drop")
 SPAN = re.compile(r"(\d+)([mhd])\Z")
 
 
@@ -114,6 +114,20 @@ class Policy:
     """Whether a real value gets the same invented one in every job, by a key that stays on the controller."""
     identity: bool = False
     """Whether the machine's own id and its SSH host keys are replaced too."""
+    also: tuple[str, ...] = ()
+    """More scripts that have to end well, in a fork of the source and in the finished copy."""
+    same: tuple[str, ...] = ()
+    """Scripts that have to say the very same in both, such as an answer of the app with no person in it."""
+    drop: tuple[str, ...] = ()
+    """Files that the copy does without, such as old logs: written over with zeros, then removed."""
+    plugin: type | None = dataclasses.field(default=None, compare=False)
+    """The adapter, when it is not one of Nobody's own."""
+
+
+def plugins() -> dict[str, type]:
+    from .adapters import plugins as there
+
+    return there()
 
 
 def _only(at: str, given: Any, known: set[str], needed: set[str]) -> dict[str, Any]:
@@ -190,7 +204,10 @@ def join(base: dict, own: dict) -> dict:
             out[key] = [*(o for o in old if not (isinstance(o, dict) and o.get("name") in named)), *value]
         elif key == "require" and isinstance(old, dict) and isinstance(value, dict):
             out[key] = old | {k: (old.get(k) or v) if isinstance(v, bool) else v for k, v in value.items()}
-        elif key in ("checks", "database", "cache", "invent") and isinstance(old, dict) and isinstance(value, dict):
+        elif key == "checks" and isinstance(old, dict) and isinstance(value, dict):
+            more = {k: [*(old.get(k) or []), *(v for v in value.get(k) or [] if v not in (old.get(k) or []))] for k in ("also", "same") if k in old or k in value}
+            out[key] = old | value | more
+        elif key in ("database", "cache", "invent") and isinstance(old, dict) and isinstance(value, dict):
             out[key] = old | value
         elif key == "expires_after" and old is not None and SPAN.match(str(old)) and SPAN.match(str(value)):
             out[key] = min(old, value, key=_span)
@@ -234,11 +251,12 @@ def build(given: Any, digest: str) -> Policy:
     top = _only(
         "the policy",
         given,
-        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed", "cache", "watch", "may_change", "patterns", "invent"},
+        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed", "cache", "watch", "may_change", "patterns", "invent", "drop"},
         {"version", "source", "database", "fields", "checks", "keep", "expires_after"},
     )
     if top["version"] != 1:
         raise BadPolicy("version must be 1")
+    plugin = None
     kind = top["database"].get("kind") if isinstance(top["database"], dict) else None
     if kind == "sqlite":
         # No server listens, so the policy names a port of the app: the way the network is tried has to work somewhere.
@@ -251,17 +269,27 @@ def build(given: Any, digest: str) -> Policy:
             raise BadPolicy("database.secret must be the whole path of the file with the user's password")
     elif kind == "postgres":
         database = _only("database", top["database"], {"kind", "name", "user", "port"}, {"kind", "name", "user"})
+    elif isinstance(kind, str) and (plugin := plugins().get(kind)):
+        database = _only("database", top["database"], {"kind", "port", *plugin.KEYS}, {"kind", "port"})
+        if not all(isinstance(v, str) and re.match(r"[A-Za-z0-9_./-]{1,200}\Z", v) for k, v in database.items() if k != "port"):
+            raise BadPolicy("database has an option that is not a plain word or path")
     else:
-        raise BadPolicy("database.kind must be postgres, mysql or sqlite: no other adapter exists yet")
+        raise BadPolicy("database.kind must be postgres, mysql or sqlite, or the name of an adapter that is installed")
     database = dict(database)
     port = database.pop("port", 3306 if kind == "mysql" else 5432)
     if not isinstance(port, int) or not 0 < port < 1 << 16:
         raise BadPolicy("database.port is not a port")
-    if not all(isinstance(v, str) and WORD.match(v) for k, v in database.items() if k not in ("file", "secret")):
+    if not plugin and not all(isinstance(v, str) and WORD.match(v) for k, v in database.items() if k not in ("file", "secret")):
         raise BadPolicy("database has a name that is not a plain word")
     if not isinstance(top["fields"], list) or not top["fields"]:
         raise BadPolicy("fields must list at least one field")
-    checks = _only("checks", top["checks"], {"health", "bug", "together"}, {"health", "bug"})
+    checks = _only("checks", top["checks"], {"health", "bug", "together", "also", "same"}, {"health", "bug"})
+    for which in ("also", "same"):
+        if not isinstance(checks.get(which, []), list) or not all(isinstance(s, str) for s in checks.get(which, [])):
+            raise BadPolicy(f"checks.{which} lists scripts")
+    drop = top.get("drop") or []
+    if not isinstance(drop, list) or not all(isinstance(d, str) and re.match(r"/[A-Za-z0-9_.@+/-]*[A-Za-z0-9_-][A-Za-z0-9_.*@+/-]*\Z", d) and "/../" not in d and d.count("/") > 1 for d in drop):
+        raise BadPolicy("drop lists files by their whole path, such as /var/log/app/*.gz")
     # What the policy may ask for is only ever stricter: none of these can be turned off yet.
     require = _only("require", top.get("require") or {}, {"unread_pages", "matches", *REQUIRE}, set())
     if require.get("unread_pages", 0) != 0 or require.get("matches", 0) != 0:
@@ -320,6 +348,10 @@ def build(given: Any, digest: str) -> Policy:
         locale=made.get("locale"),
         repeat=made.get("repeat", False),
         identity=made.get("identity", False),
+        also=tuple(checks.get("also", [])),
+        same=tuple(checks.get("same", [])),
+        drop=tuple(drop),
+        plugin=plugin,
         detect=tuple(detect),
         reviewed=tuple(reviewed),
         cache=cache,

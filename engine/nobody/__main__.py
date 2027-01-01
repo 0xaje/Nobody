@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import captures, compare, copies, desk, detect, environments, evidence, fixes, group, hooks, incidents, library, office, people, policies, policy, recover, release, report, resources, schedules, serve, sso, workspaces
+from . import captures, challenge, compare, copies, desk, detect, environments, evidence, fixes, group, hooks, incidents, library, office, pdf, people, policies, policy, recover, release, report, resources, schedules, serve, sso, workspaces
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -21,7 +21,7 @@ from .pipeline import Job
 from .sever import Severer
 from .turn import turn
 
-MORE = {"compare": compare, "regress": compare, "history": compare, "workspace": workspaces, "fix": fixes, "incident": incidents, "capture": captures, "copy": copies, "resources": resources, "env": environments, "schedule": schedules, "policy": policies, "records": office}
+MORE = {"compare": compare, "regress": compare, "history": compare, "workspace": workspaces, "fix": fixes, "incident": incidents, "capture": captures, "copy": copies, "resources": resources, "env": environments, "schedule": schedules, "policy": policies, "records": office, "challenge": challenge}
 """Commands that a module of their own takes care of."""
 HOME = Path(os.environ.get("NOBODY_HOME", Path.home() / ".nobody"))
 
@@ -53,7 +53,7 @@ def arguments() -> argparse.Namespace:
     look = do.add_parser("detect", help="suggest columns that seem to hold personal data; reads a throwaway copy")
     look.add_argument("source", nargs="?")
     look.add_argument("--policy", type=Path, help="the environment's own unless given")
-    shown = do.add_parser("report", help="make a page from a proof, that opens without a network")
+    shown = do.add_parser("report", help="make a page from a proof, that opens without a network, or a PDF if the name ends so")
     shown.add_argument("file", type=Path)
     shown.add_argument("--trust", type=Path)
     shown.add_argument("--out", type=Path, required=True)
@@ -271,7 +271,8 @@ def main() -> int:
         if not said["genuine"]:
             answer(said, "NOT GENUINE, so there is no page: " + "; ".join(said["why"]))
             return 1
-        given.out.write_text(report.page(release.signed(given.file), said), encoding="utf-8")
+        told = release.signed(given.file)
+        given.out.write_bytes(pdf.page(told, said) if given.out.suffix == ".pdf" else report.page(told, said).encode())
         answer(said | {"page": str(given.out)}, str(given.out))
         return 0
 
