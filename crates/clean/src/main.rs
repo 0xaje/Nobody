@@ -22,6 +22,7 @@
 
 mod free;
 mod innodb;
+mod places;
 mod redis;
 mod rewrite;
 mod scraps;
@@ -69,8 +70,9 @@ fn main() -> ExitCode {
         Some("scraps") if args.len() == 3 => scraps::all(&args[1], &args[2]),
         Some("innodb") if args.len() == 2 => innodb::check(&args[1]),
         Some("sqlite") => sqlite::run(&args[1..]),
+        Some("places") => places::all(),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | innodb FOLDER | scraps PID FOLDER | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | innodb FOLDER | scraps PID FOLDER | places | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {

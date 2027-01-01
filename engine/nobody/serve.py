@@ -123,6 +123,13 @@ class Service:
         said = evidence.verify(self.programs / "nobody-proof", file, self.key.with_name(self.key.name + ".pub"), self.jobs / "revoked")
         return file, people.held(said, file, self.jobs)
 
+    def map(self, job: str) -> dict:
+        self.journal(job)
+        file = self.jobs / f"{job}.map"
+        if not file.exists():
+            raise Problem(404, "this job kept no map of its memory")
+        return json.loads(file.read_text(encoding="utf-8"))
+
     def page(self, job: str) -> str:
         file, said = self.judged(job)
         if not said["genuine"]:
@@ -295,6 +302,7 @@ ROUTES: list[Route] = [
     Route("GET", "/v1/jobs/{job}/verify", "read", "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(*m)[1])),
     Route("GET", "/v1/jobs/{job}/proof", "read", "The signed file", lambda s, m, b, k: (200, s.judged(*m)[0].read_bytes())),
     Route("GET", "/v1/jobs/{job}/report", "read", "A page made from the signed file", lambda s, m, b, k: (200, s.page(*m))),
+    Route("GET", "/v1/jobs/{job}/map", "read", "Its memory page by page, before and after: what holds anything, where values were, and whose pages they are", lambda s, m, b, k: (200, s.map(*m))),
     Route("POST", "/v1/jobs/{job}/open", "open", "Read the copy again and start a sealed machine from it", lambda s, m, b, k: (200, s.open(*m))),
     Route("POST", "/v1/jobs/{job}/close", "open", "Remove the machine that an open made", lambda s, m, b, k: (200, s.close(*m))),
     Route("POST", "/v1/jobs/{job}/approve", "approve", "Let the copy be opened, when its policy asks for another person's approval", lambda s, m, b, k: (200, s.approve(*m))),

@@ -366,7 +366,9 @@ class Job:
         with self.stage("before cleaning") as told:
             kept = self.alive(copy)
             told["processes_kept"] = len(kept)
-            told["memory"] = brief(self.checker.memory(copy.machine, values))
+            places = self.places(copy)
+            told["memory"] = brief(said := self.checker.memory(copy.machine, values))
+            self.keep_map("before", said, places)
 
         with self.stage("clean") as told:
             # First, as every command started in the copy is given the record's variables.
@@ -403,7 +405,8 @@ class Job:
             if found:
                 raise Refused(f"virtax's record of the copy holds {found} listed values")
         with self.stage("check memory") as told:
-            told["memory"] = memory = brief(self.checker.memory(copy.machine, values))
+            told["memory"] = memory = brief(said := self.checker.memory(copy.machine, values))
+            self.keep_map("after", said)
         with self.stage("check disks") as told:
             told["disks"] = disks = [brief(d) for d in self.check_disks(candidate, values)]
         for answer in [memory, *disks]:
@@ -505,6 +508,18 @@ class Job:
             raise Refused(f"the sealed copy reached {', '.join(reached)}")
         return outside
 
+    def places(self, copy: Guest) -> dict | None:
+        """Which program each page belongs to, as the machine's kernel says. For the picture only: no check relies on it."""
+        done = copy.run(["/run/nobody-clean", "places"])
+        return json.loads(done.out) if done.code == 0 else None
+
+    def keep_map(self, when: str, said: dict, places: dict | None = None) -> None:
+        """Beside the journal: numbers of pages, too many for the signed file, which has the same picture in 512 parts."""
+        path = self.folder / f"{self.id}.map"
+        kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        kept[when] = {k: said.get(k) for k in ("digest", "pages", "pages_zero", "pages_failed", "pages_matched", "pages_used", "matches", "address_spaces")} | {"places": places}
+        path.write_text(json.dumps(kept, separators=(",", ":")), encoding="utf-8")
+
     def clean(self, copy: Guest, listed: inventory.Inventory) -> dict:
         database = open_database(copy, self.policy)
         database.ready()
@@ -579,4 +594,4 @@ class Job:
 def brief(answer: dict) -> dict:
     """What goes in the journal: everything the checker said, and of single findings the first few places."""
     first = [{k: f[k] for k in ("kind", "form", "at")} for f in answer.get("findings", [])[:12]]
-    return {k: v for k, v in answer.items() if k != "findings"} | ({"first": first} if first else {})
+    return {k: v for k, v in answer.items() if k not in ("findings", "pages_matched", "pages_used")} | ({"first": first} if first else {})

@@ -43,6 +43,18 @@ pub struct Map {
 
 const PARTS: u64 = 512;
 
+fn runs(mut pages: Vec<u64>) -> Vec<(u64, u64)> {
+    pages.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for page in pages {
+        match out.last_mut() {
+            Some((from, many)) if *from + *many == page => *many += 1,
+            _ => out.push((page, 1)),
+        }
+    }
+    out
+}
+
 fn row(parts: impl Iterator<Item = u64>) -> String {
     parts.map(|n| n.to_string()).collect::<Vec<_>>().join(",")
 }
@@ -72,6 +84,11 @@ pub struct Told {
     pub matches: usize,
     pub matches_by_form: BTreeMap<&'static str, usize>,
     pub map: Map,
+    /// Every page on which findings begin, and how many.
+    pub pages_matched: Vec<(u64, u32)>,
+    /// Of a machine's memory: the runs of pages that hold anything, as the first and how many.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pages_used: Vec<(u64, u64)>,
     /// The first findings, by value id and place, never by the value.
     pub findings: Vec<Finding>,
     pub address_spaces: usize,
@@ -288,6 +305,7 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
     let parts = PARTS.min(source.size() / page_size);
     let part = |at: u64| (u128::from(at) * u128::from(parts) / u128::from(source.size())) as usize;
     let used: Vec<AtomicU64> = (0..parts).map(|_| AtomicU64::new(0)).collect();
+    let filled = Mutex::new(Vec::new());
     let found = Mutex::new(Vec::new());
     let halves = Mutex::new(Vec::new());
     let candidates = Mutex::new(Vec::new());
@@ -299,7 +317,7 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
     let pieces = Pieces::new(source.size());
     let failed = chunks(source, asked.threads, |from, bytes, own| {
         pieces.add(from, &bytes[..own]);
-        let (mut here, mut parts, mut tops) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut here, mut parts, mut tops, mut full) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for span in spans(bytes, needles.longest()) {
             for (search, list) in &searches {
                 let Some(search) = search else { continue };
@@ -321,9 +339,11 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
             let number = (from + at as u64) / page_size;
             edges.look(number, page, &page.to_ascii_lowercase(), &mut parts);
             if asked.memory {
+                full.push(number);
                 tops.extend(tables::kernel_half(page, source.size()).map(|half| (number, half)));
             }
         }
+        filled.lock().unwrap().extend(full);
         found.lock().unwrap().extend(here);
         halves.lock().unwrap().extend(parts);
         candidates.lock().unwrap().extend(tops);
@@ -416,10 +436,15 @@ pub fn run(source: &dyn Source, needles: &Needles, asked: &Asked) -> Result<Told
     found.dedup();
     told.matches = found.len();
     let mut places = vec![0u64; parts as usize];
+    let mut on = BTreeMap::<u64, u32>::new();
     for one in &found {
         places[part(one.at)] += 1;
+        // They are in the order of values, not of places.
+        *on.entry(one.at / page_size).or_default() += 1;
         *told.matches_by_form.entry(one.form).or_default() += 1;
     }
+    told.pages_matched = on.into_iter().collect();
+    told.pages_used = runs(filled.into_inner().unwrap());
     told.map = Map {
         parts: parts as usize,
         used: row(used.into_iter().map(AtomicU64::into_inner)),
@@ -456,6 +481,8 @@ mod tests {
         put(&mut source, 2047 * PAGE + 9, EMAIL);
         put(&mut source, 5, EMAIL);
         put(&mut source, PAGE, b"something else");
+        let pages = told(&source, true);
+        assert_eq!((pages.pages_matched, pages.pages_used), (vec![(0, 1), (2047, 1)], vec![(0, 2), (2047, 1)]));
         let map = told(&source, false).map;
         let read = |row: &str| row.split(',').map(|n| n.parse::<u64>().unwrap()).collect::<Vec<_>>();
         let (used, matches) = (read(&map.used), read(&map.matches));
