@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-from . import captures, evidence, fixes, incidents, people, policy, recover, release, report, workspaces
+from . import captures, environments, evidence, fixes, incidents, people, policies, policy, recover, release, report, schedules, workspaces
 from .errors import Refused
 
 NAME = people.NAME
@@ -58,6 +58,7 @@ class Service:
         self.asks = threading.local()
         self.lock = threading.Lock()
         self.running: dict[str, subprocess.Popen] = {}
+        self.runner = schedules.Runner(home, jobs, self.begin, self.busy)
 
     def who(self, given: str) -> people.Person | None:
         for own, name, role in ((self.all, "api.token", "admin"), (self.read, "api-read.token", "auditor")):
@@ -77,6 +78,8 @@ class Service:
 
     def journal(self, job: str) -> dict:
         path = self.jobs / f"{job}.json"
+        if JOB.fullmatch(job) and (wait := self.waits(job)):
+            return {"job": job, "what": "make", "result": "waiting", "person": wait["person"], "released": False, "stages": [], "proof": False}
         one = self.running.get(job)
         if one and not path.exists():
             # Started here, and it has not come to its first line yet, or never will.
@@ -100,7 +103,8 @@ class Service:
 
     def list(self) -> list[dict]:
         every = [self.journal(path.stem) for path in self.jobs.glob("job-*.json")]
-        return [{k: v for k, v in one.items() if k != "stages"} for one in sorted(every, key=lambda j: j.get("began", ""), reverse=True)]
+        every += [self.journal(w["name"]) | {"began": "9"} for w in schedules.queue(self.home).all() if w["name"].startswith("job-")]
+        return [{k: v for k, v in one.items() if k != "stages" and v != "9"} for one in sorted(every, key=lambda j: j.get("began", ""), reverse=True)]
 
     def named(self) -> dict[str, Path]:
         return {path.stem: path for path in sorted(self.policies.glob("*.yaml"), key=lambda p: p.stem)}
@@ -110,10 +114,21 @@ class Service:
         for name, path in self.named().items():
             try:
                 read = policy.load(path)
-                out.append({"name": name, "source": read.source, "fields": [str(f) for f in read.fields], "credentials": len(read.credentials), "digest": read.digest})
+                out.append({"name": name, "source": read.source, "fields": [str(f) for f in read.fields], "credentials": len(read.credentials), "digest": read.digest, "breaks": policies.broken(read, policies.rules(self.home))})
             except policy.BadPolicy as why:
                 out.append({"name": name, "wrong": str(why)})
         return out
+
+    def rule(self, name: str) -> dict:
+        if not (path := self.named().get(name)):
+            raise Problem(404, "there is no such policy")
+        return policies.looked(path, self.home) | {"text": path.read_text(encoding="utf-8"), "scripts": sorted(p.relative_to(self.policies).as_posix() for p in self.policies.rglob("*.sh"))}
+
+    def waits(self, job: str) -> dict | None:
+        try:
+            return schedules.queue(self.home).get(job)
+        except Refused:
+            return None
 
     def judged(self, job: str) -> tuple[Path, dict]:
         self.journal(job)
@@ -142,6 +157,16 @@ class Service:
         with (self.jobs / f"{name}.log").open("wb") as log:
             self.running[name] = subprocess.Popen([*self.command, *what], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=self.env())
 
+    def begin(self, one: dict, log: Path) -> subprocess.Popen:
+        """What waited its turn, for the person who asked for it."""
+        job = one["name"] if one["name"].startswith("job-") else None
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("wb") as out:
+            env = os.environ | {"NOBODY_PERSON": one["person"], "NOBODY_ROLE": "operator"}
+            ran = subprocess.Popen([*self.command, *(["--id", job] if job else []), *one["line"]], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, env=env)
+        self.running[one["name"]] = ran
+        return ran
+
     def busy(self) -> str | None:
         # poll() also lets go of a program that ended. One that never came to a journal is kept, to say why.
         self.running = {job: one for job, one in self.running.items() if one.poll() is None or (JOB.fullmatch(job) and not (self.jobs / f"{job}.json").exists())}
@@ -154,16 +179,27 @@ class Service:
             raise Problem(404, "there is no such policy")
         job = "job-" + (hashlib.sha256(f"{asked['policy']}\0{key}".encode()).hexdigest()[:10] if key else secrets.token_hex(5))
         with self.lock:
-            if job in self.running or (self.jobs / f"{job}.json").exists():
+            if job in self.running or (self.jobs / f"{job}.json").exists() or self.waits(job):
                 return 200, {"job": job}
+            line = ["make", f"--policy={path}", *self.more(asked, "name", "capture", "incident")]
             if now := self.busy():
-                raise Problem(409, f"{now} is running: one at a time")
+                if not asked.get("wait"):
+                    raise Problem(409, f"{now} is running: one at a time. With wait, it waits its turn")
+                if not 1 <= asked.get("priority", 5) <= 9:
+                    raise Problem(400, "a priority is 1, the first, to 9")
+                try:
+                    schedules.put(self.home, job, line, self.asks.person.name, priority=asked.get("priority", 5))
+                except Refused as why:
+                    raise Problem(409, str(why)) from None
+                return 202, {"job": job, "waits_for": now}
             self.jobs.mkdir(parents=True, exist_ok=True)
-            more = [f"--{name}={asked[name]}" for name in ("name", "capture", "incident") if name in asked]
-            self.start("--id", job, "make", "--policy", str(path), *more, name=job)
+            self.start("--id", job, *line, name=job)
         return 202, {"job": job}
 
     def cancel(self, job: str) -> dict:
+        if self.waits(job):
+            schedules.queue(self.home).remove(job)
+            return {"job": job, "result": "cancelled"}
         with self.lock:
             self.busy()
             one = self.running.get(job)
@@ -224,6 +260,13 @@ class Service:
 
     def fixes(self) -> list[dict]:
         return fixes.shown(self.home, self.asks.person.name if self.asks.person.role == "agent" else None)
+
+    def environment(self, name: str) -> dict:
+        try:
+            one = environments.records(self.home).get(name)
+        except Refused as why:
+            raise Problem(404, str(why)) from None
+        return one | environments.past(self.jobs, self.home, one["source"])
 
     def incident(self, name: str) -> dict:
         try:
@@ -295,8 +338,25 @@ class Route:
 ROUTES: list[Route] = [
     Route("GET", "/v1/me", "me", "Whose token this is, and what it may do", lambda s, m, b, k: (200, s.me())),
     Route("GET", "/v1/policies", "read", "The policies in the service's folder", lambda s, m, b, k: (200, {"policies": s.rules()})),
+    Route("GET", "/v1/policies/{name}", "read", "One policy: its text, whether it can be used, and what it asks for", lambda s, m, b, k: (200, s.rule(*m))),
+    Route("PUT", "/v1/policies/{name}", "admin", "Write a policy, when it is right. It can name only scripts that are in the folder already", lambda s, m, b, k: (200, s.now("policy", "write", *m, f"--folder={s.policies}", given=b["text"])), {"text": "string"}),
+    Route("GET", "/v1/policies/{name}/compare/{name}", "read", "What is new and what is gone in the second", lambda s, m, b, k: (200, s.now("policy", "compare", *(str(s.named().get(n) or "none") for n in m)))),
+    Route("POST", "/v1/policies/{name}/detect", "make", "Look through a throwaway copy of its source for personal data, secrets and logs that it does not list", lambda s, m, b, k: (200, s.now("detect", *s.policy_path({"policy": m[0]})))),
+    Route("GET", "/v1/rules", "read", "The organisation's rules for every policy", lambda s, m, b, k: (200, s.now("policy", "rules"))),
+    Route("PUT", "/v1/rules/{name}", "admin", "Set a rule: on, off or a number", lambda s, m, b, k: (200, s.now("policy", "rule", m[0], b["value"])), {"value": "name"}),
+    Route("GET", "/v1/environments", "read", "The machines that Nobody knows of", lambda s, m, b, k: (200, s.now("env", "list"))),
+    Route("POST", "/v1/environments", "make", "Add one. The machine itself is not touched", lambda s, m, b, k: (201, s.now("env", "add", b["name"], *s.more(b, "source", "stage", "project", "owner", "notes"), *s.policy_path(b))), {"name": "name", "source?": "name", "stage?": "name", "project?": "name", "owner?": "name", "policy?": "name", "notes?": "string"}),
+    Route("GET", "/v1/environments/{name}", "read", "How it is, how it was, and all that was made from it", lambda s, m, b, k: (200, s.environment(*m))),
+    Route("PUT", "/v1/environments/{name}", "make", "Change what is known of it", lambda s, m, b, k: (200, s.now("env", "change", *m, *s.more(b, "source", "stage", "project", "owner", "notes"), *s.policy_path(b))), {"source?": "name", "stage?": "name", "project?": "name", "owner?": "name", "policy?": "name", "notes?": "string"}),
+    Route("DELETE", "/v1/environments/{name}", "make", "Forget it. The machine itself is not touched", lambda s, m, b, k: (200, s.now("env", "remove", *m))),
+    Route("POST", "/v1/environments/{name}/look", "make", "Ask the machine how it is now, and what runs in it", lambda s, m, b, k: (200, s.now("env", "look", *m))),
+    Route("GET", "/v1/machines", "make", "What virtax runs here, known or not", lambda s, m, b, k: (200, s.now("env", "discover"))),
+    Route("GET", "/v1/schedules", "read", "What is done by itself, and how it went", lambda s, m, b, k: (200, {"schedules": schedules.records(s.home).all(), "waiting": [{k: v for k, v in w.items() if k != "line"} for w in schedules.queue(s.home).all()], "running": s.runner.running()})),
+    Route("POST", "/v1/schedules", "make", "Have something done by itself: " + ", ".join(schedules.WHAT), lambda s, m, b, k: (201, s.now("schedule", "add", b["name"], b["what"], b["when"], *s.more(b, "source", "retries", "priority"), *s.policy_path(b))), {"name": "name", "what": "name", "when": "string", "policy?": "name", "source?": "name", "retries?": "integer", "priority?": "integer"}),
+    Route("DELETE", "/v1/schedules/{name}", "make", "Remove a schedule", lambda s, m, b, k: (200, s.now("schedule", "remove", *m))),
+    *(Route("POST", f"/v1/schedules/{{name}}/{what}", "make", words, lambda s, m, b, k, what=what: (200, s.now("schedule", what, *m))) for what, words in (("pause", "Not until it is resumed"), ("resume", "Go on"), ("now", "Do it at the next moment"))),
     Route("GET", "/v1/jobs", "read", "Every job, newest first", lambda s, m, b, k: (200, {"jobs": s.list()})),
-    Route("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k), {"policy": "string", "name?": "name", "capture?": "name", "incident?": "name"}),
+    Route("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k), {"policy": "string", "name?": "name", "capture?": "name", "incident?": "name", "wait?": "boolean", "priority?": "integer"}),
     Route("GET", "/v1/jobs/{job}", "read", "One job with its stages, while it runs too", lambda s, m, b, k: (200, s.journal(*m))),
     Route("DELETE", "/v1/jobs/{job}", "make", "Stop a running job and clear up after it", lambda s, m, b, k: (202, s.cancel(*m))),
     Route("GET", "/v1/jobs/{job}/verify", "read", "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(*m)[1])),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import secrets
 from collections import Counter
 from dataclasses import dataclass, field
@@ -76,7 +77,7 @@ def read(guest: Guest, policy: Policy) -> Read:
     return Read(guest, policy, database, columns, beside)
 
 
-def decide(reads: list[Read]) -> list[Inventory]:
+def decide(reads: list[Read], key: bytes | None = None) -> list[Inventory]:
     """One list for all the machines, as each can hold what is the others': an inventory for each, with its own secrets."""
     out = [Inventory() for _ in reads]
     for one in out[1:]:
@@ -88,7 +89,7 @@ def decide(reads: list[Read]) -> list[Inventory]:
 
     def make(what: str, kind: str, values: list[str], ordered: bool) -> dict[str, str]:
         try:
-            return invent.pairs(values, kind, ordered=ordered, avoid=real)
+            return invent.pairs(values, kind, ordered=ordered, avoid=real, locale=reads[0].policy.locale, key=key if reads[0].policy.repeat else None)
         except invent.CannotInvent as why:
             raise Refused(f"{what}: {why}") from None
 
@@ -117,6 +118,10 @@ def decide(reads: list[Read]) -> list[Inventory]:
     ]:
         made = make(what, kind, [v for v in values if v not in told.pairs], False)
         told.add(what, kind, {v: told.pairs.get(v) or made[v] for v in values})
+    for read, told in zip(reads, out):
+        if read.policy.identity:
+            for what, found in identity(read.guest).items():
+                told.add(what, "secret", {v: told.pairs.get(v) or invent.like(v, secrets.SystemRandom()) for v in found})
     borrowed = []
     for read, told in zip(reads, out):
         for credential in read.policy.credentials:
@@ -133,6 +138,27 @@ def decide(reads: list[Read]) -> list[Inventory]:
     for told in out:
         told.fields = {v for c in columns if c[4] is told for v in c[2]}
     return out
+
+
+KEYS = "/etc/ssh/ssh_host_*_key"
+
+
+def identity(guest: Guest) -> dict[str, list[str]]:
+    """What tells this machine from every other: its id, and each line of its private SSH host keys. Their places are then given
+    new ones by `renew`, as a key with other letters in it is no key."""
+    ids = guest.run(["sh", "-c", "cat /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null"]).text.split()
+    lines = guest.run(["sh", "-c", f"cat {KEYS} 2>/dev/null"]).text.split("\n")
+    # The first line of an OpenSSH key and those of its public half say little: only long ones are told from other text.
+    keys = [line for line in lines if len(line) >= 40 and re.fullmatch(r"[A-Za-z0-9+/=]+", line) and not line.startswith("b3BlbnNzaC1rZXktdjE")]
+    return {name: found for name, found in (("machine id", sorted({i for i in ids if re.fullmatch(r"[0-9a-f]{32}", i)})), ("SSH host keys", sorted(set(keys)))) if found}
+
+
+def renew(guest: Guest) -> bool:
+    """New SSH host keys, when it had some. False when it had none."""
+    done = guest.run(["sh", "-c", f"ls {KEYS} >/dev/null 2>&1 || exit 9; rm -f /etc/ssh/ssh_host_*; command -v ssh-keygen >/dev/null || exit 8; ssh-keygen -A >/dev/null"], seconds=60)
+    if done.code not in (0, 9):
+        raise Refused("the copy's SSH host keys could not be made anew")
+    return done.code == 0
 
 
 def _kind(values: list[str]) -> str:

@@ -160,6 +160,6 @@ def test_the_policy():
 def test_the_inventory_names_what_only_old_pages_have():
     from types import SimpleNamespace
 
-    read = inventory.Read(None, SimpleNamespace(credentials=()), None, [], [("only in old pages", "email", ["gone@shop.test"])])
+    read = inventory.Read(None, SimpleNamespace(credentials=(), locale=None, repeat=False, identity=False), None, [], [("only in old pages", "email", ["gone@shop.test"])])
     [told] = inventory.decide([read])
     assert told.counts == {"only in old pages: email": 1} and told.kinds["gone@shop.test"] == "email"

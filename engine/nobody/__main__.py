@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import captures, compare, copies, desk, evidence, fixes, group, hooks, incidents, library, people, policy, recover, release, report, resources, serve, workspaces
+from . import captures, compare, copies, desk, detect, environments, evidence, fixes, group, hooks, incidents, library, people, policies, policy, recover, release, report, resources, schedules, serve, workspaces
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -21,7 +21,7 @@ from .pipeline import Job
 from .sever import Severer
 from .turn import turn
 
-MORE = {"compare": compare, "regress": compare, "history": compare, "workspace": workspaces, "fix": fixes, "incident": incidents, "capture": captures, "copy": copies, "resources": resources}
+MORE = {"compare": compare, "regress": compare, "history": compare, "workspace": workspaces, "fix": fixes, "incident": incidents, "capture": captures, "copy": copies, "resources": resources, "env": environments, "schedule": schedules, "policy": policies}
 """Commands that a module of their own takes care of."""
 HOME = Path(os.environ.get("NOBODY_HOME", Path.home() / ".nobody"))
 
@@ -36,8 +36,8 @@ def arguments() -> argparse.Namespace:
     asked.add_argument("--id", help=argparse.SUPPRESS)
     do = asked.add_subparsers(dest="do", required=True)
     make = do.add_parser("make", help="copy, clean, separate and check a machine")
-    make.add_argument("source", nargs="?", help="the machine's name or id; the policy's unless given")
-    make.add_argument("--policy", type=Path, required=True)
+    make.add_argument("source", nargs="?", help="an environment, or a machine's name or id; the policy's unless given")
+    make.add_argument("--policy", type=Path, help="the environment's own unless given")
     make.add_argument("--bug", type=Path, help="the script that says present or absent; the policy's unless given")
     make.add_argument("--leave", action="store_true", help="keep the job's machines, to look at a failure")
     make.add_argument("--replace", action="store_true", help="when the new copy is released, remove older ones of the same source and bug")
@@ -52,7 +52,7 @@ def arguments() -> argparse.Namespace:
     proof.add_argument("--policy", type=Path, help="also demand that the copy was made under this very policy")
     look = do.add_parser("detect", help="suggest columns that seem to hold personal data; reads a throwaway copy")
     look.add_argument("source", nargs="?")
-    look.add_argument("--policy", type=Path, required=True)
+    look.add_argument("--policy", type=Path, help="the environment's own unless given")
     shown = do.add_parser("report", help="make a page from a proof, that opens without a network")
     shown.add_argument("file", type=Path)
     shown.add_argument("--trust", type=Path)
@@ -148,6 +148,13 @@ def main() -> int:
             here.answer({"why": str(why)}, f"{'refused' if isinstance(why, Refused) else 'inconclusive'}: {why}")
             return 1 if isinstance(why, Refused) else 3
 
+    if given.do in ("make", "detect"):
+        known = next((e for e in environments.records(HOME).all() if given.source and given.source in (e["name"], e["source"])), None)
+        given.policy = given.policy or (Path(known["policy"]) if known and known["policy"] else None)
+        given.source = known["source"] if known else given.source
+        if not given.policy:
+            print("a policy is needed: give --policy, or one to the environment with `nobody env change`", file=sys.stderr)
+            return 2
     audit = people.Audit(HOME / "audit.log")
     if given.do == "audit":
         told = audit.read()
@@ -240,6 +247,7 @@ def main() -> int:
         service = serve.Service(jobs=given.jobs, policies=given.policies, key=given.key, programs=given.programs, home=HOME)
         server = serve.serve(service, given.port)
         hooks.Hooks(HOME, given.jobs).watch()
+        service.runner.watch()
         print(f"http://127.0.0.1:{server.server_address[1]}/\nThe token is in {HOME / 'api.token'}; {HOME / 'api-read.token'} can only read.", flush=True)
         try:
             server.serve_forever()
@@ -296,6 +304,13 @@ def main() -> int:
             if len({job.policy.source for job in jobs}) < 2:
                 print("together needs policies of two machines or more", file=sys.stderr)
                 return 2
+            try:
+                for job, path in zip(jobs, given.policies):
+                    policies.obey(HOME, job.policy)
+                    policies.keep(HOME, path, job.policy)
+            except Refused as why:
+                answer({"why": str(why), "jobs": []}, f"refused: {why}")
+                return 1
             ended = group.run(jobs)
             for job in jobs:
                 for left in job.settle([job.artifact["point"]] if job.journal["released"] else []):
@@ -313,6 +328,8 @@ def main() -> int:
         if given.do == "make":
             try:
                 about_make(job, client, given)
+                policies.obey(HOME, asked)
+                policies.keep(HOME, given.policy, asked)
             except Refused as why:
                 answer({"why": str(why), "released": False}, f"refused: {why}")
                 return 1
@@ -324,10 +341,12 @@ def main() -> int:
                 for left in job.settle([], "looked"):
                     print(f"left behind: {left}", file=sys.stderr)
             known = {*map(str, asked.fields), *(str(c.column) for c in asked.credentials)}
-            rows = [{"field": s.field, "kind": s.kind, "rows": s.rows, "in_policy": s.field in known, "reviewed": s.field in asked.reviewed} for s in found]
-            words = [f"{'in the policy' if r['in_policy'] else 'reviewed' if r['reviewed'] else 'NOT LISTED':13}  {r['kind']:5}  {r['rows']:6} rows  {r['field']}" for r in rows]
-            words += [f"not looked into: {one}" for one in passed_over] + ["These are suggestions. Personal data in other forms is not found."]
-            answer({"found": rows, "not_looked_into": passed_over}, "\n".join(words))
+            rows = [{"field": s.field, "kind": s.kind, "rows": s.rows, "of": s.of, "sure": s.sure, "in_policy": s.field in known, "reviewed": s.field in asked.reviewed} for s in found]
+            open_ones = detect.unnamed(job.secrets, asked)
+            words = [f"{'in the policy' if r['in_policy'] else 'reviewed' if r['reviewed'] else 'NOT LISTED':13}  {r['kind']:10}  {r['rows']:6} of {r['of']:6} rows  {r['sure']:6}  {r['field']}" for r in rows]
+            words += [f"not looked into: {one}" for one in passed_over] + [f"secret, NOT NAMED: {one}" for one in open_ones] + [f"{n} lines with an email: {path}" for path, n in job.logs.items()]
+            words += ["These are suggestions. Personal data in other forms is not found."]
+            answer({"found": rows, "not_looked_into": passed_over, "secrets": job.secrets, "secrets_not_named": open_ones, "logs": job.logs}, "\n".join(words))
             return 0 if all(r["in_policy"] or r["reviewed"] for r in rows) else 1
         ended = job.run()
         if given.leave:

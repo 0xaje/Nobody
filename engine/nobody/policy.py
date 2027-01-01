@@ -13,6 +13,9 @@ from typing import Any
 import yaml
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+DETECTS = ("email", "phone", "card", "name")
+REQUIRE = ("approval", "no_step_back", "same_state", "separate_from_source", "secrets_listed")
+JOINED = ("fields", "detect", "reviewed", "watch", "keep", "may_change")
 SPAN = re.compile(r"(\d+)([mhd])\Z")
 
 
@@ -63,6 +66,14 @@ class Cache:
 
 
 @dataclass(frozen=True)
+class Pattern:
+    """A kind of personal data that only this organisation has, such as its customers' numbers."""
+
+    name: str
+    pattern: str
+
+
+@dataclass(frozen=True)
 class Policy:
     source: str
     database: dict[str, str]
@@ -94,6 +105,15 @@ class Policy:
     """Whether a copy that lost rows, files, programs or ports is refused."""
     regression: bool = False
     """Whether a copy is refused when it was checked less well than the last verified one of the same machine and bug."""
+    patterns: tuple[Pattern, ...] = ()
+    secrets_listed: bool = False
+    """Whether a source with a secret that the policy does not name is refused."""
+    locale: str | None = None
+    """Whose names invented names are like. Without it they are letters of the same shape."""
+    repeat: bool = False
+    """Whether a real value gets the same invented one in every job, by a key that stays on the controller."""
+    identity: bool = False
+    """Whether the machine's own id and its SSH host keys are replaced too."""
 
 
 def _only(at: str, given: Any, known: set[str], needed: set[str]) -> dict[str, Any]:
@@ -133,11 +153,88 @@ def _credential(at: str, given: Any) -> Credential:
     return Credential(one["name"], one.get("env"), one.get("file"), one.get("role"), one.get("hash"), column, one.get("login"), one.get("cache", False), one.get("elsewhere", False))
 
 
+def _patterns(given: Any) -> tuple[Pattern, ...]:
+    out = []
+    for number, one in enumerate(given or []):
+        at = f"patterns[{number}]"
+        one = _only(at, one, {"name", "pattern", "words"}, {"name"})
+        if not isinstance(one["name"], str) or not WORD.match(one["name"]) or one["name"] in DETECTS or ("pattern" in one) == ("words" in one):
+            raise BadPolicy(f"{at} has a name of its own, and either a pattern or words")
+        if "words" in one:
+            if not isinstance(one["words"], list) or not one["words"] or not all(isinstance(w, str) and re.fullmatch(r"[\w @&/-]{3,60}", w) for w in one["words"]):
+                raise BadPolicy(f"{at}.words lists words of 3 letters or more")
+            pattern = "(^|[^A-Za-z0-9])(" + "|".join(one["words"]) + ")([^A-Za-z0-9]|$)"
+        else:
+            pattern = one["pattern"]
+        # What Postgres and Python read alike: no lookaround, no backreference.
+        if not isinstance(pattern, str) or len(pattern) > 4000 or "(?" in pattern or re.search(r"\\[^dws.+*()\[\]{}|^$?/-]", pattern):
+            raise BadPolicy(f"{at}.pattern can use groups, classes, counts and \\d \\w \\s, and nothing more")
+        try:
+            if re.search(pattern, ""):
+                raise BadPolicy(f"{at}.pattern fits an empty text")
+        except re.error:
+            raise BadPolicy(f"{at}.pattern is no pattern") from None
+        out.append(Pattern(one["name"], pattern))
+    return tuple(out)
+
+
+def join(base: dict, own: dict) -> dict:
+    """What a policy adds to the one it extends. It can make it stricter: a rule that the base asks for stays asked for."""
+    out = dict(base)
+    for key, value in own.items():
+        old = base.get(key)
+        if key in JOINED and isinstance(old, list) and isinstance(value, list):
+            out[key] = [*old, *(v for v in value if v not in old)]
+        elif key in ("credentials", "patterns") and isinstance(old, list) and isinstance(value, list):
+            named = {v.get("name") for v in value if isinstance(v, dict)}
+            out[key] = [*(o for o in old if not (isinstance(o, dict) and o.get("name") in named)), *value]
+        elif key == "require" and isinstance(old, dict) and isinstance(value, dict):
+            out[key] = old | {k: (old.get(k) or v) if isinstance(v, bool) else v for k, v in value.items()}
+        elif key in ("checks", "database", "cache", "invent") and isinstance(old, dict) and isinstance(value, dict):
+            out[key] = old | value
+        elif key == "expires_after" and old is not None and SPAN.match(str(old)) and SPAN.match(str(value)):
+            out[key] = min(old, value, key=_span)
+        else:
+            out[key] = value
+    return out
+
+
+def _span(text: Any) -> timedelta:
+    span = SPAN.match(str(text))
+    assert span
+    return timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[span[2]]: int(span[1])})
+
+
+def chain(path: Path) -> list[Path]:
+    """The policy's own file and those it extends, nearest first. They are in one folder, as their scripts are."""
+    out = [path]
+    while True:
+        try:
+            top = yaml.safe_load(out[-1].read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            raise BadPolicy(f"{out[-1].name} is not YAML") from None
+        name = top.get("extends") if isinstance(top, dict) else None
+        if name is None:
+            return out
+        if not isinstance(name, str) or "/" in name or "\\" in name or not name.endswith(".yaml") or not (path.parent / name).exists():
+            raise BadPolicy("extends names another policy in the same folder, such as base.yaml")
+        if path.parent / name in out or len(out) > 5:
+            raise BadPolicy("the policies extend one another in a circle, or more than five deep")
+        out.append(path.parent / name)
+
+
 def parse(text: str) -> Policy:
+    try:
+        return build(yaml.safe_load(text), hashlib.sha256(text.encode()).hexdigest())
+    except yaml.YAMLError:
+        raise BadPolicy("the policy is not YAML") from None
+
+
+def build(given: Any, digest: str) -> Policy:
     top = _only(
         "the policy",
-        yaml.safe_load(text),
-        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed", "cache", "watch", "may_change"},
+        given,
+        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed", "cache", "watch", "may_change", "patterns", "invent"},
         {"version", "source", "database", "fields", "checks", "keep", "expires_after"},
     )
     if top["version"] != 1:
@@ -166,18 +263,18 @@ def parse(text: str) -> Policy:
         raise BadPolicy("fields must list at least one field")
     checks = _only("checks", top["checks"], {"health", "bug", "together"}, {"health", "bug"})
     # What the policy may ask for is only ever stricter: none of these can be turned off yet.
-    require = _only("require", top.get("require") or {}, {"unread_pages", "matches", "separate_from_source", "approval", "no_step_back", "same_state"}, set())
+    require = _only("require", top.get("require") or {}, {"unread_pages", "matches", *REQUIRE}, set())
     if require.get("unread_pages", 0) != 0 or require.get("matches", 0) != 0:
         raise BadPolicy("require.unread_pages and require.matches can only be 0")
-    for rule in ("approval", "no_step_back", "same_state", "separate_from_source"):
+    for rule in REQUIRE:
         if not isinstance(require.get(rule, False), bool):
             raise BadPolicy(f"require.{rule} must be true or false")
     if not isinstance(top["keep"], list) or not top["keep"]:
         raise BadPolicy("keep must list at least one program")
     detect, reviewed = top.get("detect") or [], top.get("reviewed") or []
-    if not isinstance(detect, list) or set(detect) - {"email", "phone", "card", "name"}:
+    if not isinstance(detect, list) or set(detect) - set(DETECTS):
         raise BadPolicy("detect can list email, phone, card and name")
-    if not isinstance(reviewed, list) or not all(isinstance(r, str) for r in reviewed) or (reviewed and not detect):
+    if not isinstance(reviewed, list) or not all(isinstance(r, str) for r in reviewed) or (reviewed and not detect and not top.get("patterns")):
         raise BadPolicy("reviewed lists columns by name, and goes with detect")
     if kind == "sqlite" and any(isinstance(c, dict) and c.get("role") for c in top.get("credentials") or []):
         raise BadPolicy("SQLite has no roles, so a credential needs login")
@@ -194,8 +291,12 @@ def parse(text: str) -> Policy:
         raise BadPolicy("watch lists folders by their whole path")
     if not isinstance(may_change, list) or not all(isinstance(m, str) for m in may_change):
         raise BadPolicy("may_change lists tables, programs, ports and files by name")
-    span = SPAN.match(str(top["expires_after"]))
-    if not span:
+    made = _only("invent", top.get("invent") or {}, {"locale", "repeat", "identity"}, set())
+    from .names import NAMES
+
+    if made.get("locale") not in (None, *NAMES) or not all(isinstance(made.get(k, False), bool) for k in ("repeat", "identity")):
+        raise BadPolicy("invent.locale is one of " + ", ".join(NAMES) + ", and invent.repeat and invent.identity are true or false")
+    if not SPAN.match(str(top["expires_after"])):
         raise BadPolicy("expires_after must be a number and m, h or d, such as 24h")
     return Policy(
         source=str(top["source"]),
@@ -206,14 +307,19 @@ def parse(text: str) -> Policy:
         health=str(checks["health"]),
         bug=str(checks["bug"]),
         keep=tuple(map(str, top["keep"])),
-        expires_after=timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[span[2]]: int(span[1])}),
+        expires_after=_span(top["expires_after"]),
         separate=bool(require.get("separate_from_source", True)),
         approval=require.get("approval", False),
         watch=tuple(watch),
         may_change=tuple(may_change),
         same_state=require.get("same_state", False),
         regression=require.get("no_step_back", False),
-        digest=hashlib.sha256(text.encode()).hexdigest(),
+        digest=digest,
+        patterns=_patterns(top.get("patterns")),
+        secrets_listed=require.get("secrets_listed", False),
+        locale=made.get("locale"),
+        repeat=made.get("repeat", False),
+        identity=made.get("identity", False),
         detect=tuple(detect),
         reviewed=tuple(reviewed),
         cache=cache,
@@ -223,13 +329,21 @@ def parse(text: str) -> Policy:
 
 def load(path: Path, source: str | None = None, bug: Path | None = None) -> Policy:
     """SOURCE and BUG are what the command line asks for instead of the file's own. The digest then covers them too."""
-    policy = parse(path.read_text(encoding="utf-8"))
+    files = chain(path)
+    if len(files) == 1:
+        policy = parse(path.read_text(encoding="utf-8"))
+    else:
+        texts = [file.read_text(encoding="utf-8") for file in reversed(files)]
+        whole: dict = {}
+        for text in texts:
+            whole = join(whole, {k: v for k, v in yaml.safe_load(text).items() if k != "extends"})
+        policy = build(whole, hashlib.sha256("\0".join(texts).encode()).hexdigest())
     if bug is not None:
         bug = bug.resolve()
         if bug == (path.parent / policy.bug).resolve():
             bug = None
     if source in (None, policy.source) and bug is None:
         return policy
-    whole = hashlib.sha256(policy.digest.encode())
-    whole.update(f"\0{source or policy.source}\0".encode() + (bug.read_bytes() if bug else b""))
-    return dataclasses.replace(policy, source=source or policy.source, bug=str(bug or policy.bug), digest=whole.hexdigest())
+    digest = hashlib.sha256(policy.digest.encode())
+    digest.update(f"\0{source or policy.source}\0".encode() + (bug.read_bytes() if bug else b""))
+    return dataclasses.replace(policy, source=source or policy.source, bug=str(bug or policy.bug), digest=digest.hexdigest())

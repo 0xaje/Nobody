@@ -9,9 +9,15 @@ The random source is the job's own. Neither it nor the pairs are written anywher
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import random
+import re
 import secrets
 import string
 from collections.abc import Collection, Iterable, Sequence
+
+from .names import NAMES
 
 LOWER, UPPER, DIGITS = string.ascii_lowercase, string.ascii_uppercase, string.digits
 RESERVED = ".test"
@@ -22,7 +28,7 @@ class CannotInvent(Exception):
     """Says which rule a column breaks, never a value of it."""
 
 
-def like(value: str, pick: secrets.SystemRandom) -> str:
+def like(value: str, pick: random.Random) -> str:
     """The same shape: letters for letters, digits for digits, everything else as it is."""
     out = []
     for char in value:
@@ -33,7 +39,33 @@ def like(value: str, pick: secrets.SystemRandom) -> str:
     return "".join(out)
 
 
-def email(value: str, pick: secrets.SystemRandom) -> str:
+WORDS = re.compile(r"[A-Za-z]+")
+NAME = re.compile(r"[A-Z][a-z]+([ '-]([A-Z][a-z]+|[a-z]{2,3}|[A-Z]\.?))*")
+"""Words that begin with a capital: what a person's name looks like, and a city's."""
+
+
+def speakable(length: int, pick: random.Random) -> str:
+    sets = ("bdfgklmnprstvz", "aeiou")
+    first = pick.randrange(2) if length > 2 else 0
+    return "".join(pick.choice(sets[(n + first) % 2]) for n in range(length)).capitalize()
+
+
+def person(value: str, pick: random.Random, locale: str) -> str:
+    """Names of the locale, each as long as the word it replaces. What is not written as a name keeps its shape only."""
+    if not NAME.fullmatch(value):
+        return like(value, pick)
+
+    def word(found: re.Match) -> str:
+        real = found[0]
+        if len(real) < 3 or not real[0].isupper():
+            return like(real, pick)
+        there = NAMES[locale].get(len(real), [])
+        return pick.choice(there) if len(there) > 4 else speakable(len(real), pick)
+
+    return WORDS.sub(word, value)
+
+
+def email(value: str, pick: random.Random) -> str:
     """The same shape before the @, and after it a domain of the same length that can receive nothing."""
     local, at, domain = value.rpartition("@")
     if not at or not local or len(domain) <= len(RESERVED):
@@ -50,15 +82,17 @@ def _leading(rank: int, width: int) -> str:
     return "".join(reversed(letters))
 
 
-def pairs(values: Sequence[str], kind: str, *, ordered: bool, avoid: Collection[str]) -> dict[str, str]:
+def pairs(values: Sequence[str], kind: str, *, ordered: bool, avoid: Collection[str], locale: str | None = None, key: bytes | None = None) -> dict[str, str]:
     """One invented value for each of VALUES.
 
     With `ordered`, VALUES are every value of the column in the database's own order, without repeats: their first
     letters then become a rising code. That decides the order in every collation that sorts a to z.
     AVOID is every real value of the job: an invented one equal to any of them, or holding one, is thrown away.
+    With KEY the choice follows from the key and the value, so that the next job makes the same one. Who has the key can try
+    whether an invented value is a guessed person's, so it stays with the controller, and no copy has it.
     """
     pick = secrets.SystemRandom()
-    make = email if kind == "email" else like
+    make = email if kind == "email" else like if ordered or not locale else lambda value, pick: person(value, pick, locale)
     if ordered and len(set(values)) != len(values):
         raise CannotInvent("an ordered column was given with repeats")
     width = 1
@@ -71,6 +105,8 @@ def pairs(values: Sequence[str], kind: str, *, ordered: bool, avoid: Collection[
     for number, value in enumerate(dict.fromkeys(values)):
         if ordered and not (value[:width].isascii() and value[:width].isalpha() and value[:width].islower()):
             raise CannotInvent(f"a value of an ordered column does not begin with {width} small letters")
+        if key:
+            pick = random.Random(hmac.new(key, value.encode(), hashlib.sha256).digest())
         for _ in range(200):
             made = make(value, pick)
             if ordered:

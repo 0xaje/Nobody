@@ -20,13 +20,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import recover
 from .errors import Refused
-from .people import NAME, alone
+from .people import NAME, Audit, alone
+from .store import Records
 
-EVENTS = ("job.verified", "job.refused", "job.inconclusive", "job.interrupted", "copy.approved", "copy.revoked", "copy.opened", "copy.closed", "copy.removed")
+EVENTS = ("job.verified", "job.refused", "job.inconclusive", "job.interrupted", "copy.approved", "copy.revoked", "copy.opened", "copy.closed", "copy.removed", "schedule.failed", "person.refused")
 TOLD = ("job", "what", "source", "group", "person", "began", "released", "approval")
 WAITS = (5, 30, 120, 600, 3600, 6 * 3600, 12 * 3600)
 """Seconds after each failure. After the last one the message is given up, which is written down."""
@@ -60,7 +62,7 @@ def sign(secret: str, name: str, at: int, body: bytes) -> str:
     return "v1," + base64.b64encode(hmac.new(key, f"{name}.{at}.".encode() + body, hashlib.sha256).digest()).decode()
 
 
-def events(jobs: Path) -> list[Event]:
+def events(jobs: Path, home: Path | None = None) -> list[Event]:
     """All that ever happened, worked out again from the files each time, so that nothing is missed or told under two ids."""
     gone = (jobs / "revoked").read_text(encoding="utf-8").split() if (jobs / "revoked").exists() else []
     lines = (jobs / "approved").read_text(encoding="utf-8").splitlines() if (jobs / "approved").exists() else []
@@ -92,7 +94,20 @@ def events(jobs: Path) -> list[Event]:
         for kind, key, more in here:
             name = "msg_" + hashlib.sha256(f"{told['job']} {key}".encode()).hexdigest()[:24]
             found.append(((began, told["job"]), Event(name, kind, data | more)))
+    for one in (Records(home / "schedules", "schedule").all() if home else []):
+        for ran in one["runs"]:
+            if ran["code"] != 0:
+                name = "msg_" + hashlib.sha256(f"{one['name']} {ran['at']}".encode()).hexdigest()[:24]
+                found.append(((stamp(ran["at"]), one["name"]), Event(name, "schedule.failed", {"schedule": one["name"], "what": one["what"], "code": ran["code"]})))
+    for number, did in enumerate(Audit(home / "audit.log").read()["entries"] if home else []):
+        if did.get("came", "").startswith("refused: the role"):
+            name = "msg_" + hashlib.sha256(f"refused {number} {did['at']}".encode()).hexdigest()[:24]
+            found.append(((stamp(did["at"]), str(number)), Event(name, "person.refused", {"person": did["person"], "what": did["did"]})))
     return [event for _, event in sorted(found, key=lambda one: one[0])]
+
+
+def stamp(at: float) -> str:
+    return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
 
 
 class _Stay(urllib.request.HTTPRedirectHandler):
@@ -118,7 +133,7 @@ def send(hook: Hook, event: Event, seconds: float = 10) -> str | None:
 
 class Hooks:
     def __init__(self, home: Path, jobs: Path) -> None:
-        self.path, self.folder, self.jobs = home / "hooks.json", home / "hooks", jobs
+        self.home, self.path, self.folder, self.jobs = home, home / "hooks.json", home / "hooks", jobs
         self.failed: dict[tuple[str, str], tuple[int, float]] = {}
         """How often sending a hook's first open message failed, and when it is its turn again."""
 
@@ -168,7 +183,7 @@ class Hooks:
                 raise Refused(f"there is already a hook called {name}")
             # What happened before is not news.
             self._log(name).unlink(missing_ok=True)
-            self.note(name, *((e.id, e.type, "before the hook") for e in events(self.jobs)))
+            self.note(name, *((e.id, e.type, "before the hook") for e in events(self.jobs, self.home)))
             self._write([*every, Hook(name, url, secret, kinds or list(EVENTS))])
         return secret
 
@@ -190,7 +205,7 @@ class Hooks:
         """Sends what is open. A receiver that does not answer holds up its own messages only."""
         now = time.time() if now is None else now
         every = self.all()
-        known = events(self.jobs) if every else []
+        known = events(self.jobs, self.home) if every else []
         for hook in every:
             done = {one["id"] for one in self.sent(hook.name)}
             for event in (e for e in known if e.type in hook.events and e.id not in done):

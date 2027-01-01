@@ -83,7 +83,7 @@ def build(journal: dict, *, ends_after: float, policy: dict, software: dict, art
         "memory_before": stages.get("before cleaning", {}).get("memory"),
         "memory": stages.get("check memory", {}).get("memory"),
         "disks": stages.get("check disks", {}).get("disks"),
-        "detection": of("inventory", "detected", "not_looked_into"),
+        "detection": of("inventory", "detected", "not_looked_into", "secrets_not_named"),
         "state": {
             "before": stages.get("inventory", {}).get("state"),
             "after": stages.get("clean", {}).get("state"),

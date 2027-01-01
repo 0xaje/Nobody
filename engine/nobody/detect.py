@@ -11,9 +11,12 @@ from typing import TYPE_CHECKING
 
 from .adapters.postgres import SYSTEM, Postgres
 from .forms import CARD, EMAIL, FORMS, PHONE, quoted
+from .policy import Pattern
 
 if TYPE_CHECKING:
     from .adapters import Database
+    from .cluster import Guest
+    from .policy import Policy
 
 KINDS = ("email", "phone", "card", "name")
 # A name has no form of its own, so its column's name has to say it.
@@ -26,6 +29,13 @@ class Suspect:
     field: str
     kind: str
     rows: int
+    of: int = 0
+    """How many rows have anything in them."""
+
+    @property
+    def sure(self) -> str:
+        """How likely the whole column is of this kind. A name is only known by what its column is called."""
+        return "medium" if self.kind == "name" else "high" if self.rows * 2 > self.of else "medium" if self.rows * 20 > self.of else "low"
 
 
 def luhn(number: str) -> bool:
@@ -58,11 +68,12 @@ def every_column(database: Database) -> list[str]:
     return [f"{table}.{column}" for table, column in database.columns()]
 
 
-def look(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
+def look(database: Database, wanted: tuple[str, ...], own: tuple[Pattern, ...] = ()) -> tuple[list[Suspect], list[str]]:
     """The suspects, and the columns of kinds that were not looked into."""
     if not isinstance(database, Postgres):
-        return look_here(database, wanted)
+        return look_here(database, wanted, own)
     found, passed_over = [], []
+    asks = "".join(f", count(*) FILTER (WHERE v ~ '{p.pattern.replace(chr(39), chr(39) * 2)}')" for p in own)
     for schema, table, column, kind in columns(database):
         place, name = f"{quoted(schema)}.{quoted(table)}", quoted(column)
         label = f"{table}.{column}" if schema == "public" else f"{schema}.{table}.{column}"
@@ -84,11 +95,11 @@ def look(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect], li
             continue
         said = database.ask(
             f"looking into {label}",
-            f"{source} SELECT json_agg(json_build_array(key, n, e, p, c)) FROM (SELECT key, count(*) FILTER (WHERE v <> '') AS n,"
+            f"{source} SELECT json_agg(json_build_array(key, n, e, p, c, own)) FROM (SELECT key, count(*) FILTER (WHERE v <> '') AS n,"
             f" count(*) FILTER (WHERE v ~ '{EMAIL}') AS e, count(*) FILTER (WHERE v ~ '{PHONE}') AS p,"
-            f" json_agg(substring(v FROM '[2-6][0-9 -]{{12,22}}')) FILTER (WHERE v ~ '{CARD}') AS c FROM s GROUP BY key) AS g",
+            f" json_agg(substring(v FROM '[2-6][0-9 -]{{12,22}}')) FILTER (WHERE v ~ '{CARD}') AS c, json_build_array({asks.removeprefix(', ')}) AS own FROM s GROUP BY key) AS g",
         )
-        for key, rows, emails, phones, cards in json.loads(said or "[]"):
+        for key, rows, emails, phones, cards, others in json.loads(said or "[]"):
             field = f"{label}.{key}" if key else label
             counts = {
                 "email": emails,
@@ -96,11 +107,12 @@ def look(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect], li
                 "card": sum(luhn(c) for c in cards or []),
                 "name": rows if named_like_a_person(table, key or column) else 0,
             }
-            found += [Suspect(field, what, counts[what]) for what in wanted if counts[what]]
+            counts |= {p.name: n for p, n in zip(own, others)}
+            found += [Suspect(field, what, counts[what], rows) for what in (*wanted, *(p.name for p in own)) if counts[what]]
     return found, passed_over
 
 
-def look_here(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
+def look_here(database: Database, wanted: tuple[str, ...], own: tuple[Pattern, ...] = ()) -> tuple[list[Suspect], list[str]]:
     """The same for a database that cannot search by form itself: its columns are read whole, in the throwaway copy."""
     found, passed_over = [], []
     for table, column in database.columns():
@@ -118,8 +130,9 @@ def look_here(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect
                 "card": sum(any(luhn(m[2]) for m in FORMS["card"].finditer(t)) for t in texts),
                 "name": sum(bool(t) for t in texts) if named_like_a_person(table, key or column) else 0,
             }
+            counts |= {p.name: sum(bool(re.search(p.pattern, t)) for t in texts) for p in own}
             label = ".".join(filter(None, (table, column, key)))
-            found += [Suspect(label, what, counts[what]) for what in wanted if counts[what]]
+            found += [Suspect(label, what, counts[what], sum(bool(t) for t in texts)) for what in (*wanted, *(p.name for p in own)) if counts[what]]
     return found, passed_over
 
 
@@ -142,3 +155,43 @@ def flat(value: object, key: str = "", inside: bool = False) -> Iterator[tuple[s
 
 def unlisted(found: list[Suspect], known: set[str]) -> list[Suspect]:
     return [one for one in found if one.field not in known]
+
+
+SECRET = r"(SECRET|TOKEN|PASSWORD|PASSWD|APIKEY|API_KEY|PRIVATE_KEY|ACCESS_KEY|CREDENTIAL|_KEY|_PASS|_PWD)"
+SECRETS = f"""
+for p in /proc/[0-9]*; do
+  tr '\\0' '\\n' <$p/environ | sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=..*/\\1/p' | grep -iE '{SECRET}' | sed 's/^/env /'
+  tr '\\0' '\\n' <$p/cmdline | grep -oiE '^--?[a-z-]*(password|secret|token|api-?key)[a-z-]*=.' | sed 's/=.*//; s/^/argument /'
+done 2>/dev/null
+find / -xdev -type f -size -64k \\( -name 'id_rsa' -o -name 'id_ed25519' -o -name 'id_ecdsa' -o -name '*.pem' -o -name '*.key' -o -name '.env' -o -name '*.env' \\
+  -o -name '.pgpass' -o -name '.my.cnf' -o -name '.netrc' -o -name '.npmrc' -o -name 'credentials' -o -name 'credentials.json' -o -path '*/secrets/*' -o -path '/run/secrets/*' \\) \\
+  ! -path '/proc/*' ! -path '/sys/*' ! -path '/usr/share/*' ! -path '/usr/lib/*' ! -path '/etc/ssl/certs/*' 2>/dev/null | sed 's/^/file /'
+find /run/secrets /run -maxdepth 2 -type f -name '*secret*' 2>/dev/null | sed 's/^/file /'
+find /etc /root /home /opt /srv /app -xdev -type f -size -64k -exec grep -lE -- '-----BEGIN ([A-Z]+ )*PRIVATE KEY-----' {{}} + 2>/dev/null | sed 's/^/file /'
+"""
+LOGS = r"""find /var/log /tmp /app /data /srv -xdev -type f \( -name '*.log' -o -name '*.log.*' -o -name '*.txt' -o -name '*.csv' \) -size -65536k 2>/dev/null | head -200 |
+while read -r f; do case "$f" in *.gz) n=$(zcat "$f" 2>/dev/null | grep -cE "$1");; *) n=$(grep -cE "$1" "$f" 2>/dev/null);; esac; [ "${n:-0}" -gt 0 ] && echo "$n $f"; done; true"""
+
+
+def secrets_in(guest: Guest) -> list[str]:
+    """Where the machine seems to keep secrets: variables, arguments and files by name, never what is in them. A throwaway copy
+    only, as looking reads them."""
+    return sorted(set(guest.must("looking for secrets", ["sh", "-c", SECRETS], seconds=120).decode(errors="replace").splitlines()))
+
+
+def unnamed(found: list[str], policy: Policy) -> list[str]:
+    """Those that the policy does not name. What a person has looked at stands in `reviewed`, as `env NAME` or `file PATH`."""
+    known = {f"env {c.env}" for c in policy.credentials if c.env} | {f"file {c.file}" for c in policy.credentials if c.file} | set(policy.reviewed)
+    if policy.database.get("secret"):
+        known.add(f"file {policy.database['secret']}")
+    if policy.cache and policy.cache.secret:
+        known.add(f"file {policy.cache.secret}")
+    if policy.identity:
+        known |= {f for f in found if f.startswith("file /etc/ssh/ssh_host_")}
+    return [f for f in found if f not in known]
+
+
+def logs_in(guest: Guest) -> dict[str, int]:
+    """Files of text with lines that look like an email: how many lines, by file."""
+    said = guest.must("looking into logs", ["sh", "-c", LOGS, "sh", "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+[.][A-Za-z]{2,}"], seconds=120)
+    return {path: int(n) for n, _, path in (line.partition(" ") for line in said.decode(errors="replace").splitlines()) if n.isdigit()}

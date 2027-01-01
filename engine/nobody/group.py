@@ -56,7 +56,7 @@ def _take(jobs: list[Job]) -> None:
             one["paused_together_seconds"] = round(time.monotonic() - began, 2)
     with ExitStack() as stages:
         told = [stages.enter_context(job.stage("inventory")) for job in jobs]
-        for job, listed in zip(jobs, inventory.decide([job.read() for job in jobs])):
+        for job, listed in zip(jobs, inventory.decide([job.read() for job in jobs], jobs[0].invent_key())):
             job.listed = listed
         for job, one in zip(jobs, told):
             job.judge(one)

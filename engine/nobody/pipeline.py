@@ -61,6 +61,9 @@ class Job:
     """The real values, to make sure that the evidence holds none."""
     group: dict | None = None
     """When it is one of several connected machines: their names, and how many."""
+    secrets: list[str] = field(default_factory=list)
+    logs: dict[str, int] = field(default_factory=dict)
+    """What `detect` saw beside the database, by name."""
     about: dict = field(default_factory=dict)
     """For the journal only: the copy's name, where its policy is, the capture it was made from."""
     kept: virtax.Point | None = None
@@ -272,7 +275,8 @@ class Job:
         self.points.append(point.id)
         reader = self.fork(point, "reader")
         self.equip(reader)
-        return detect.look(open_database(reader, self.policy), self.policy.detect or detect.KINDS)
+        self.secrets, self.logs = detect.secrets_in(reader), detect.logs_in(reader)
+        return detect.look(open_database(reader, self.policy), self.policy.detect or detect.KINDS, self.policy.patterns)
 
     def find(self) -> None:
         self.source = self.cluster.find(self.policy.source)
@@ -299,16 +303,31 @@ class Job:
         self.equip(self.reader)
         return inventory.read(self.reader, self.policy)
 
+    def invent_key(self) -> bytes | None:
+        """Kept beside the key that signs, outside every copy."""
+        path = self.signer.key.with_name("invent.key")
+        if not self.policy.repeat:
+            return None
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+                file.write(secrets.token_bytes(32))
+        return path.read_bytes()
+
     def judge(self, told: dict) -> None:
         """Whether the policy is enough for what the source holds, and whether there is anything to show with a copy."""
         reader, told["values"] = self.reader, self.listed.counts
         self.never = list(self.listed.pairs)
-        if self.policy.detect:
+        if self.policy.detect or self.policy.patterns:
             known = {*map(str, self.policy.fields), *(str(c.column) for c in self.policy.credentials), *self.policy.reviewed}
-            found, told["not_looked_into"] = detect.look(open_database(reader, self.policy), self.policy.detect)
+            found, told["not_looked_into"] = detect.look(open_database(reader, self.policy), self.policy.detect, self.policy.patterns)
             told["detected"] = {f"{s.field}: {s.kind}": s.rows for s in found}
             if missed := detect.unlisted(found, known):
                 raise Refused("columns look like personal data and are not in the policy: " + ", ".join(f"{s.field} ({s.kind}, {s.rows} rows)" for s in missed))
+        told["secrets"] = seen = detect.secrets_in(reader)
+        told["secrets_not_named"] = detect.unnamed(seen, self.policy)
+        if self.policy.secrets_listed and told["secrets_not_named"]:
+            raise Refused("the source keeps secrets that the policy does not name: " + ", ".join(told["secrets_not_named"][:12]))
         told["shape"] = self.shape(reader)
         self.state = state.take(reader, self.policy)
         told["state"] = state.brief(self.state)
@@ -350,7 +369,7 @@ class Job:
             self.find()
             self.capture(told)
         with self.stage("inventory") as told:
-            [self.listed] = inventory.decide([self.read()])
+            [self.listed] = inventory.decide([self.read()], self.invent_key())
             self.judge(told)
         self.make()
 
@@ -527,6 +546,9 @@ class Job:
         renamed = cache.rename(listed.for_cleaner()) if cache else None
         swapped = json.loads(copy.sealed("replacing values", ["/run/nobody-clean", "swap"], listed.for_cleaner(), seconds=180))
         database.settle()
+        renewed = inventory.renew(copy) if self.policy.identity else None
+        # So that nobody takes its people for real ones. A machine without /etc goes without.
+        copy.run(["sh", "-c", "cat >/etc/nobody-copy"], f"Made by Nobody, {self.id}. Every customer in this machine is invented.\n".encode())
         # Now, as what follows clears away what the reading of every row leaves.
         checked = database.whole(set(listed.pairs)) if database.needs_cleaner else None
         looked_up = cache.whole() if cache else None
@@ -548,7 +570,7 @@ class Job:
         copy.put("/run/nobody-pages", self.checker.occupied(copy.machine))
         wiped.append(json.loads(copy.must("clearing the cleaner's traces", wipe, seconds=120)))
         copy.must("removing the cleaner", ["rm", "/run/nobody-clean", "/run/nobody-wipe.ko", "/run/nobody-pages"])
-        told = {"indexes_checked": checked, "replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
+        told = {"indexes_checked": checked, "host_keys_new": renewed, "replaced": swapped, "scrubbed": scrubbed, "wiped": wiped}
         return told | ({"redis": {"renamed": renamed, "looked_up": looked_up}} if cache else {})
 
     def check_disks(self, point: virtax.Point, values: bytes) -> list[dict]:
