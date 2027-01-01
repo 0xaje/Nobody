@@ -20,6 +20,7 @@ import struct
 
 from ..cluster import Guest
 from ..errors import Inconclusive, Refused
+from ..forms import quoted
 from ..policy import Field, Policy
 
 SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
@@ -40,6 +41,20 @@ class Postgres:
     def tables(self) -> list[str]:
         columns = [*self.policy.fields, *(c.column for c in self.policy.credentials if c.column)]
         return sorted({f.table for f in columns})
+
+    def counts(self) -> dict[str, int]:
+        system = ", ".join(f"'{s}'" for s in SYSTEM)
+        said = self.ask(
+            "listing tables",
+            "SELECT json_agg(json_build_array(n.nspname, c.relname)) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+            f" WHERE c.relkind = 'r' AND n.nspname NOT IN ({system}) AND n.nspname NOT LIKE 'pg_temp%'",
+        )
+        names = {name if schema == "public" else f"{schema}.{name}": f"{quoted(schema)}.{quoted(name)}" for schema, name in json.loads(said or "[]")}
+        if not names:
+            return {}
+        # By number, as a table's name can have any character.
+        rows = self.ask("counting rows", " UNION ALL ".join(f"SELECT {n}, count(*) FROM {place}" for n, place in enumerate(names.values())), seconds=300)
+        return dict(sorted((list(names)[int(n)], int(count)) for n, count in (row.split("|") for row in rows.splitlines())))
 
     # In the inventory fork, which is thrown away.
 

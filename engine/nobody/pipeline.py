@@ -17,8 +17,8 @@ from pathlib import Path
 
 import virtax
 
-from . import compare, detect, evidence, inventory, record, people, recover, sever
-from .adapters import Database, open_database
+from . import compare, detect, evidence, inventory, record, people, recover, sever, state
+from .adapters import open_database
 from .adapters.redis import Redis
 from .check import Checker
 from .cluster import Cluster, Guest
@@ -303,6 +303,11 @@ class Job:
             if missed := detect.unlisted(found, known):
                 raise Refused("columns look like personal data and are not in the policy: " + ", ".join(f"{s.field} ({s.kind}, {s.rows} rows)" for s in missed))
         told["shape"] = self.shape(reader)
+        self.state = state.take(reader, self.policy)
+        told["state"] = state.brief(self.state)
+        began = time.monotonic()
+        self.script(reader, self.policy.health)
+        told["health_seconds"] = round(time.monotonic() - began, 3)
         # The reader is thrown away, so the bug can be tried in it. Without it here, keeping it would prove nothing.
         told["bug"] = self.script(reader, self.policy.bug, 90)
         told["copys_credentials_refused"] = self.keys_fit(reader, self.listed, copy=False)
@@ -360,10 +365,15 @@ class Job:
             # First, as every command started in the copy is given the record's variables.
             told["variables_replaced"] = record.replace(self.cluster.client, copy.machine, listed.pairs)
             told.update(self.clean(copy, listed))
+            told["state"], told["changes"] = state.brief(self.after), state.briefly(changed := state.changes(self.state, self.after, self.policy.may_change))
+            if self.policy.same_state and (lost := [c["what"] for c in changed if c["how"] == "lost"]):
+                raise Refused("the copy lost more than its values: " + ", ".join(lost[:12]))
             checked = told["indexes_checked"]
 
         with self.stage("test the app") as told:
+            began = time.monotonic()
             told["health"] = self.script(copy, self.policy.health)
+            told["health_seconds"] = round(time.monotonic() - began, 3)
             # One that is asked through the cleaner was checked before the cleaner was removed.
             told["indexes_checked"] = checked or open_database(copy, self.policy).whole(set(listed.pairs))
             if gone := kept - self.alive(copy):
@@ -498,6 +508,8 @@ class Job:
         # Now, as what follows clears away what the reading of every row leaves.
         checked = database.whole(set(listed.pairs)) if database.needs_cleaner else None
         looked_up = cache.whole() if cache else None
+        # While the cleaner is there to ask through, and before its traces are wiped.
+        self.after = state.take(copy, self.policy)
         scrubbed = json.loads(copy.must("scrubbing", ["/run/nobody-clean", "scrub"], seconds=120))
         # The map is made after the replacing, so that a page freed later can only hold what was already replaced.
         copy.put("/run/nobody-wipe.ko", self.wiper.read_bytes())

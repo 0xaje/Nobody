@@ -63,6 +63,13 @@ class MySQL:
         columns = [*self.policy.fields, *(c.column for c in self.policy.credentials if c.column)]
         return sorted({f.table for f in columns})
 
+    def counts(self) -> dict[str, int]:
+        names = [n for (n,) in self.rows("listing tables", "TABLE_NAME", f"FROM information_schema.tables WHERE table_schema = '{self.name}' AND table_type = 'BASE TABLE'")]
+        if not names:
+            return {}
+        said = self.ask("counting rows", " UNION ALL ".join(f"SELECT {n}, COUNT(*) FROM {ticked(self.name)}.{ticked(name)}" for n, name in enumerate(names)), seconds=300)
+        return dict(sorted((names[int(n)], int(count)) for n, count in (row.split("\t") for row in said.splitlines())))
+
     # In the inventory fork, which is thrown away.
 
     def values(self, field: Field) -> list[str]:

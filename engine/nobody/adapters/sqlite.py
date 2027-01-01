@@ -36,6 +36,11 @@ class SQLite:
     def one(self, what: str, sql: str) -> object:
         return self.ask(what, sql)[0][0]
 
+    def counts(self) -> dict[str, int]:
+        names = sorted({table for table, _ in self.columns()})
+        rows = self.ask("counting rows", " UNION ALL ".join(f"SELECT {n}, count(*) FROM {forms.quoted(name)}" for n, name in enumerate(names))) if names else []
+        return {names[int(n)]: int(count) for n, count in sorted(rows, key=lambda r: int(r[0]))}
+
     # In the inventory fork, which is thrown away.
 
     def place(self, field: Field) -> int:

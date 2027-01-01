@@ -86,6 +86,12 @@ class Policy:
     """A script that says connected when the machine finds the others of its group."""
     approval: bool = False
     """Whether another person than who had it made has to approve a copy before it is opened."""
+    watch: tuple[str, ...] = ()
+    """Folders whose files are compared before and after cleaning, by name, mode, owner and size."""
+    may_change: tuple[str, ...] = ()
+    """Tables, programs, ports and files that may have less in them after cleaning, by name."""
+    same_state: bool = False
+    """Whether a copy that lost rows, files, programs or ports is refused."""
     regression: bool = False
     """Whether a copy is refused when it was checked less well than the last verified one of the same machine and bug."""
 
@@ -131,7 +137,7 @@ def parse(text: str) -> Policy:
     top = _only(
         "the policy",
         yaml.safe_load(text),
-        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed", "cache"},
+        {"version", "source", "database", "fields", "credentials", "checks", "keep", "require", "expires_after", "detect", "reviewed", "cache", "watch", "may_change"},
         {"version", "source", "database", "fields", "checks", "keep", "expires_after"},
     )
     if top["version"] != 1:
@@ -160,10 +166,10 @@ def parse(text: str) -> Policy:
         raise BadPolicy("fields must list at least one field")
     checks = _only("checks", top["checks"], {"health", "bug", "together"}, {"health", "bug"})
     # What the policy may ask for is only ever stricter: none of these can be turned off yet.
-    require = _only("require", top.get("require") or {}, {"unread_pages", "matches", "separate_from_source", "approval", "no_step_back"}, set())
+    require = _only("require", top.get("require") or {}, {"unread_pages", "matches", "separate_from_source", "approval", "no_step_back", "same_state"}, set())
     if require.get("unread_pages", 0) != 0 or require.get("matches", 0) != 0:
         raise BadPolicy("require.unread_pages and require.matches can only be 0")
-    for rule in ("approval", "no_step_back", "separate_from_source"):
+    for rule in ("approval", "no_step_back", "same_state", "separate_from_source"):
         if not isinstance(require.get(rule, False), bool):
             raise BadPolicy(f"require.{rule} must be true or false")
     if not isinstance(top["keep"], list) or not top["keep"]:
@@ -183,6 +189,11 @@ def parse(text: str) -> Policy:
         cache = Cache(given.get("port", 6379), given.get("secret"))
     if any(isinstance(c, dict) and c.get("cache") for c in top.get("credentials") or []) and not cache:
         raise BadPolicy("a credential is the cache's, and the policy has no cache")
+    watch, may_change = top.get("watch") or [], top.get("may_change") or []
+    if not isinstance(watch, list) or not all(isinstance(w, str) and re.match(r"/[^\0\n]*\Z", w) for w in watch):
+        raise BadPolicy("watch lists folders by their whole path")
+    if not isinstance(may_change, list) or not all(isinstance(m, str) for m in may_change):
+        raise BadPolicy("may_change lists tables, programs, ports and files by name")
     span = SPAN.match(str(top["expires_after"]))
     if not span:
         raise BadPolicy("expires_after must be a number and m, h or d, such as 24h")
@@ -198,6 +209,9 @@ def parse(text: str) -> Policy:
         expires_after=timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[span[2]]: int(span[1])}),
         separate=bool(require.get("separate_from_source", True)),
         approval=require.get("approval", False),
+        watch=tuple(watch),
+        may_change=tuple(may_change),
+        same_state=require.get("same_state", False),
         regression=require.get("no_step_back", False),
         digest=hashlib.sha256(text.encode()).hexdigest(),
         detect=tuple(detect),

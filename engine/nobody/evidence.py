@@ -84,6 +84,12 @@ def build(journal: dict, *, ends_after: float, policy: dict, software: dict, art
         "memory": stages.get("check memory", {}).get("memory"),
         "disks": stages.get("check disks", {}).get("disks"),
         "detection": of("inventory", "detected", "not_looked_into"),
+        "state": {
+            "before": stages.get("inventory", {}).get("state"),
+            "after": stages.get("clean", {}).get("state"),
+            "changes": stages.get("clean", {}).get("changes"),
+            "health_seconds": [stages.get(s, {}).get("health_seconds") for s in ("inventory", "test the app")],
+        },
         "shape": stages.get("inventory", {}).get("shape"),
         "values": stages.get("inventory", {}).get("values"),
         "record": of("check the record", "values_found"),
