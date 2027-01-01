@@ -3,7 +3,7 @@
 Labels: **working** (runs on real virtax and passes its tests), **experimental** (runs, limits or tests incomplete),
 **blocked** (a named problem is being worked on), **not yet implemented**.
 
-Last updated 31 December 2026.
+Last updated 1 January 2027.
 
 | Group | Status | What is true today |
 | --- | --- | --- |
@@ -36,7 +36,8 @@ Last updated 31 December 2026.
 | F22 HTTP API | working | `nobody serve`, on 127.0.0.1 only, with a full and a reading token. It runs the same command. `tests/live/api.py` passed on 31 December: a job started, stopped and cleared up after; a whole job verified, its report, opened, closed, revoked, and nothing left behind. People with roles have their own tokens (F25) |
 | F22 webhooks | working | `nobody hook`. Signed messages (standardwebhooks.com) about jobs and copies while `nobody serve` runs, sent again until they arrive, once and in order. `tests/live/hooks.py` passed on 1 January, with the receiver down at first and the service started again in between. To an address on the same machine only so far; https not tried live |
 | F22 SDKs | experimental | `sdk`: Python and TypeScript over the API, Rust over the command. Tested against the real service with a stand-in for the engine; not used on a real job. They check webhooks. No plugins |
-| F23 CI | experimental | `ci/run.py`, `action.yml`, `ci/gitlab.yml`. Run by hand on 31 December with the help desk: a fix passed in 22 s and the desk without it failed in 27 s, each in a sealed copy that was then removed. Not yet run inside GitHub Actions or GitLab |
+| F23 GitHub Actions | working | `action.yml` with `ci/run.py`. On 1 January on a machine of GitHub's own, with the help desk: the fix passed in 90 s, making the copy included, and the desk without it failed in 20 s with the same copy, as it has to ([run](https://github.com/0xaje/Nobody/actions/runs/53209844174)). No environments for pull requests, and no approval gates in CI |
+| F23 GitLab and others | experimental | `ci/gitlab.yml` runs the same `ci/run.py`. Not yet run inside GitLab |
 | F25 roles, approval; F26 audit log | experimental | `nobody person`, `approve`, `audit`, and `require: {approval: true}` in a policy. Six roles in the API, tokens that end, approval by another person than the maker (`tests/live/approval.py` passed on 31 December), a log whose lines are chained. No organisations, invitations or single sign-on. The roles hold for the API, not for whoever can run the command |
 | Web application | working | One page over the API: jobs as they run, evidence, verify, approve, open, close, stop, revoke. Each person sees only what their role allows. On 31 December every button except saving the signed file was used in a browser on real jobs, by an operator and a reviewer; for stop and revoke the question "are you sure" was answered by a script, as that browser shows no dialogs |
 | F43 accuracy of the checker | working | `tests/live/accuracy.py`: 1,200 invented values in each of 10 rows of forms, 0 missed, 0 lookalikes counted; compressed, encrypted and other unknown forms are not found, as `LIMITS.md` says. Results in `results/accuracy.md`. In random data, not in real memory |

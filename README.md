@@ -44,7 +44,7 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
 | `nobody serve --policies DIR` | an HTTP API and a web page on this computer, that run these same commands. [SDKs](sdk/README.md) for Python, TypeScript and Rust |
 | `nobody person add NAME --role ROLE`, `nobody approve JOB`, `nobody audit` | roles for the API, approval by a second person when the policy asks for it, and a log of what was done |
 | `nobody hook add NAME URL` | signed webhooks: what happened to jobs and copies, sent while `nobody serve` runs |
-| `ci/run.py --policy P --test T` | [in CI](ci/README.md): runs your test against a sealed copy of production, for GitHub Actions, GitLab and others |
+| `ci/run.py --policy P --test T` | [in CI](ci/README.md): runs your test against a sealed copy of production, for GitHub Actions ([a run](https://github.com/0xaje/Nobody/actions/runs/53209844174)), GitLab and others |
 
 ## How it uses virtax
 
@@ -102,7 +102,7 @@ Each has its test in [`tests/live`](tests/live).
 
 One real example app, with Postgres and with or without Redis, one small one of our own with SQLite or MySQL, one virtax worker, x86-64. Only listed values are looked for, in the forms named in
 [LIMITS.md](LIMITS.md), and not inside compressed or encrypted data. The signature shows that the result was not changed, not
-that the check was right. Much of [the plan](SPEC.md) is not built yet: other databases, teams, SDKs and more. [STATUS.md](STATUS.md) has the true state of every part.
+that the check was right. Much of [the plan](SPEC.md) is not built yet: incidents, workspaces for developers and AI agents, organisations, most pages of the web application and more. [STATUS.md](STATUS.md) has the true state of every part.
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT-MODEL.md](THREAT-MODEL.md), [SECURITY.md](SECURITY.md),
 [RECOVERY.md](RECOVERY.md).

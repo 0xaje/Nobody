@@ -4,12 +4,12 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 
 ## Next steps, in order
 
-1. Look at the newest "public run" on GitHub: since 1 January it also uses `action.yml`, on GitHub's own machine. If it passed, write that in `STATUS.md` (F23).
+1. More proof: many more runs in a row than ten, then a second real app. Ask the user first.
 2. The rest of `SPEC.md` that `STATUS.md` does not call working.
 3. The team's own steps are in `docs/SUBMIT.md`.
 
 Done with the final programs: ten runs in a row, `killed.py`, the help desk with SQLite and with MySQL, `planted.py`, `proof.py`, the shop with Redis,
-`source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, `hooks.py`, two connected machines, and the first public run on GitHub.
+`source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, `hooks.py`, two connected machines, and the public run on GitHub, since 1 January with `action.yml` too.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 
