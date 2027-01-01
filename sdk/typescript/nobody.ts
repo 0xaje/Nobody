@@ -205,6 +205,30 @@ export class Nobody {
   async jobMap(job: string): Promise<Record<string, unknown>> {
     return this.#json("GET", `/v1/jobs/${this.#name(job)}/map`);
   }
+  /** A page about the last 30 days: copies, approvals, security events, who may do what. */
+  async records(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/records");
+  }
+  /** Who may use this, as what, and which projects each sees. */
+  async people(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/people");
+  }
+  /** Invite somebody, which answers a code for them, or add a service, which answers its token. Either is shown once. */
+  async addPerson(body: { name: string; role: string; projects?: string[]; days?: number; email?: string; service?: boolean }): Promise<Record<string, unknown>> {
+    return this.#json("POST", "/v1/people", body);
+  }
+  /** Another role, other projects, or access for so many days from now. */
+  async setPerson(name: string, body: { role?: string; projects?: string[]; all_projects?: boolean; days?: number } = {}): Promise<Record<string, unknown>> {
+    return this.#json("PUT", `/v1/people/${this.#name(name)}`, body);
+  }
+  /** Take somebody's access away, at once. */
+  async removePerson(name: string): Promise<Record<string, unknown>> {
+    return this.#json("DELETE", `/v1/people/${this.#name(name)}`);
+  }
+  /** Which programs are told what happens, by the host alone. Only the command adds one. */
+  async hooks(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/hooks");
+  }
   /** What every job found, oldest first. */
   async history(): Promise<Record<string, unknown>> {
     return this.#json("GET", "/v1/history");

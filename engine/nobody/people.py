@@ -17,7 +17,7 @@ import secrets
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .errors import Refused
@@ -43,6 +43,14 @@ class Person:
     digest: str
     """Of the token, which is shown once and kept nowhere."""
     until: int | None = None
+    projects: list[str] | None = None
+    """The projects whose environments, copies and jobs the person sees. None is all of them."""
+    kind: str = "person"
+    """A service is a program with a token of its own."""
+    email: str | None = None
+    """For single sign-on."""
+    invited: bool = False
+    """The digest is of an invitation, which only gives a token and opens nothing by itself."""
 
     def may(self, right: str) -> bool:
         return right in ROLES[self.role]
@@ -71,6 +79,10 @@ def role() -> str | None:
     return os.environ.get("NOBODY_ROLE", "auditor") if through_api() else None
 
 
+def shown(one: Person) -> dict:
+    return {k: v for k, v in asdict(one).items() if k != "digest"}
+
+
 class People:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -84,8 +96,14 @@ class People:
             json.dump([asdict(p) for p in everyone], file, indent=2)
         new.replace(self.path)
 
-    def add(self, name: str, role: str, days: int | None = None) -> str:
-        """Returns the token. This is the only time that it is anywhere."""
+    def add(self, name: str, role: str, days: int | None = None, projects: list[str] | None = None, kind: str = "person", email: str | None = None, invited: bool = False) -> str:
+        """Returns the token, or the code of an invitation. This is the only time that it is anywhere."""
+        if (projects is not None and not all(NAME.fullmatch(p) for p in projects)) or kind not in ("person", "service"):
+            raise Refused("a project's name has letters, digits and . _ -")
+        if projects is not None and role == "admin":
+            raise Refused("an administrator sees every project")
+        if email is not None and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,190}", email):
+            raise Refused("that is no address")
         if not NAME.fullmatch(name) or role not in ROLES or (days is not None and days < 1):
             raise Refused("a name has letters, digits and . _ -, a role is one of " + ", ".join(ROLES) + ", and days are 1 or more")
         given = secrets.token_urlsafe(32)
@@ -93,9 +111,35 @@ class People:
             everyone = self.all()
             if any(p.name == name for p in everyone):
                 raise Refused(f"there is already somebody called {name}")
+            if email and any(p.email == email.lower() for p in everyone):
+                raise Refused("somebody here has that address already")
             until = int(time.time()) + days * 86400 if days else None
-            self._write([*everyone, Person(name, role, hashlib.sha256(given.encode()).hexdigest(), until)])
+            self._write([*everyone, Person(name, role, hashlib.sha256(given.encode()).hexdigest(), until, projects, kind, email.lower() if email else None, invited)])
         return given
+
+    def join(self, code: str) -> tuple[Person, str]:
+        """An invitation is used once: its code gives way to a token."""
+        digest, token = hashlib.sha256(code.encode()).hexdigest(), secrets.token_urlsafe(32)
+        with alone(self.path):
+            everyone = self.all()
+            one = next((p for p in everyone if p.invited and hmac.compare_digest(p.digest, digest) and (p.until is None or time.time() < p.until)), None)
+            if not one:
+                raise Refused("this invitation was used, has ended, or never was")
+            new = replace(one, digest=hashlib.sha256(token.encode()).hexdigest(), invited=False)
+            self._write([new if p.name == one.name else p for p in everyone])
+        return new, token
+
+    def change(self, name: str, role: str | None, projects: list[str] | None, every: bool, days: int | None) -> Person:
+        with alone(self.path):
+            everyone = self.all()
+            one = next((p for p in everyone if p.name == name), None)
+            if not one or (role is not None and role not in ROLES) or not all(NAME.fullmatch(p) for p in projects or []) or (days is not None and days < 1):
+                raise Refused(f"there is nobody called {name}, or the role or a project is none")
+            if (role or one.role) == "admin" and not every and (projects or one.projects) is not None:
+                raise Refused("an administrator sees every project")
+            new = replace(one, role=role or one.role, projects=None if every else one.projects if projects is None else projects, until=int(time.time()) + days * 86400 if days else one.until)
+            self._write([new if p.name == name else p for p in everyone])
+        return new
 
     def remove(self, name: str) -> None:
         with alone(self.path):
@@ -107,7 +151,7 @@ class People:
     def who(self, token: str) -> Person | None:
         """Read again each time, so that who was removed is out at once."""
         digest = hashlib.sha256(token.encode()).hexdigest()
-        return next((p for p in self.all() if hmac.compare_digest(p.digest, digest) and (p.until is None or time.time() < p.until)), None)
+        return next((p for p in self.all() if not p.invited and hmac.compare_digest(p.digest, digest) and (p.until is None or time.time() < p.until)), None)
 
 
 def approve(jobs: Path, job: str, said: dict, person: str) -> dict:

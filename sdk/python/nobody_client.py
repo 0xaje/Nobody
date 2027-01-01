@@ -219,6 +219,30 @@ class Nobody:
         """Its memory page by page, before and after: what holds anything, where values were, and whose pages they are."""
         return self.call("GET", f"/v1/jobs/{self._name(job)}/map")
 
+    def records(self) -> dict:
+        """A page about the last 30 days: copies, approvals, security events, who may do what."""
+        return self.call("GET", "/v1/records")
+
+    def people(self) -> dict:
+        """Who may use this, as what, and which projects each sees."""
+        return self.call("GET", "/v1/people")
+
+    def add_person(self, *, name: str, role: str, projects: list[str] | None = None, days: int | None = None, email: str | None = None, service: bool | None = None) -> dict:
+        """Invite somebody, which answers a code for them, or add a service, which answers its token. Either is shown once."""
+        return self.call("POST", "/v1/people", {"name": name, "role": role, "projects": projects, "days": days, "email": email, "service": service})
+
+    def set_person(self, name: str, *, role: str | None = None, projects: list[str] | None = None, all_projects: bool | None = None, days: int | None = None) -> dict:
+        """Another role, other projects, or access for so many days from now."""
+        return self.call("PUT", f"/v1/people/{self._name(name)}", {"role": role, "projects": projects, "all_projects": all_projects, "days": days})
+
+    def remove_person(self, name: str) -> dict:
+        """Take somebody's access away, at once."""
+        return self.call("DELETE", f"/v1/people/{self._name(name)}")
+
+    def hooks(self) -> dict:
+        """Which programs are told what happens, by the host alone. Only the command adds one."""
+        return self.call("GET", "/v1/hooks")
+
     def history(self) -> dict:
         """What every job found, oldest first."""
         return self.call("GET", "/v1/history")

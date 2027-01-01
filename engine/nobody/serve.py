@@ -19,13 +19,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import dataclass, field
 from pathlib import Path
 
 
-from . import captures, environments, evidence, fixes, incidents, people, policies, policy, recover, release, report, schedules, workspaces
+from . import captures, environments, evidence, fixes, hooks, incidents, library, people, policies, policy, recover, release, report, schedules, sso, workspaces
 from .errors import Refused
 
 NAME = people.NAME
@@ -49,13 +50,18 @@ def token(path: Path) -> str:
 
 
 class Service:
-    def __init__(self, *, jobs: Path, policies: Path, key: Path, programs: Path, home: Path, command: list[str] | None = None) -> None:
+    def __init__(self, *, jobs: Path, policies: Path, key: Path, programs: Path, home: Path, command: list[str] | None = None, url: str | None = None) -> None:
         self.jobs, self.policies, self.key, self.programs = jobs, policies, key, programs
         self.home = home
         self.command = command or [sys.executable, "-m", "nobody", "--json", "--programs", str(programs), "--key", str(key), "--jobs", str(jobs)]
         self.all, self.read = token(home / "api.token"), token(home / "api-read.token")
         self.people, self.audit = people.People(home / "people.json"), people.Audit(home / "audit.log")
+        self.door, self.url = sso.SignOn(home), url.rstrip("/") if url else None
+        if self.url and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?", self.url):
+            raise SystemExit("--url is https:// and a name, with no path")
         self.asks = threading.local()
+        self.sources: dict[str, str] = {}
+        """Of jobs that were asked for and have no journal yet."""
         self.lock = threading.Lock()
         self.running: dict[str, subprocess.Popen] = {}
         self.runner = schedules.Runner(home, jobs, self.begin, self.busy)
@@ -66,27 +72,81 @@ class Service:
                 return people.Person(name, role, "")
         return self.people.who(given)
 
+    # Somebody who has only some projects sees only what comes from their machines. All else is as if it were not there.
+
+    def sees(self, source: str | None) -> bool:
+        projects = self.asks.person.projects
+        return projects is None or any(source and source in (e["source"], e["name"]) and e["project"] in projects for e in environments.records(self.home).all())
+
+    def source_of(self, kind: str, name: str) -> str | None:
+        if kind == "jobs":
+            return self.journal(name).get("source")
+        if kind == "copies":
+            return next((c.source for c in reversed(library.copies(self.jobs)) if name in (c.job, c.name, c.source)), None)
+        if kind == "policies":
+            path = self.named().get(name)
+            return policies.looked(path, self.home).get("source") if path else None
+        try:
+            if kind == "fixes":
+                return self.journal(fixes.records(self.home).get(name)["copy"]).get("source")
+            one = {"captures": captures.records, "incidents": incidents.records, "schedules": schedules.records, "environments": environments.records}[kind](self.home).get(name)
+        except Refused:
+            return None
+        return one.get("source") or (policies.looked(Path(one["policy"]), self.home).get("source") if one.get("policy") else None)
+
+    def fence(self, route: Route, names: list[str], body: dict) -> None:
+        projects, parts = self.asks.person.projects, route.path.split("/")
+        if projects is None:
+            return
+        if parts[2] in ("audit", "records", "people", "hooks", "limits", "rules") and route.right != "read":
+            raise Problem(403, "this is for who sees every project")
+        kinds = [parts[2]] * len(names) if parts[2] in ("jobs", "policies", "copies", "captures", "incidents", "schedules", "environments", "fixes") else []
+        kinds += [{"copy": "copies", "policy": "policies", "job": "jobs", "capture": "captures", "incident": "incidents"}[k] for k in body if k in ("copy", "policy", "job", "capture", "incident")]
+        asked = [*names[: len(kinds)], *(body[k] for k in body if k in ("copy", "policy", "job", "capture", "incident"))]
+        for kind, name in zip(kinds, asked):
+            if not self.sees(self.source_of(kind, name)):
+                raise Problem(404, f"{name} is not there, or not in your projects")
+        if "source" in body and not self.sees(body["source"]) and parts[2] != "environments":
+            raise Problem(404, f"{body['source']} is not there, or not in your projects")
+        # Which machine belongs to which project decides who sees what, so nobody can take one into their own.
+        if parts[2] == "environments" and ((route.method == "POST" and not names) or "source" in body or body.get("project", projects[0] if projects else None) not in projects):
+            raise Problem(403, "who sees every project says which machines belong to one")
+        if route.method == "POST" and not names and parts[2] in ("schedules", "incidents") and not {"source", "policy"} & set(body):
+            raise Problem(403, "say which source or policy it is for: you do not see every project")
+
+    def cut(self, said: dict) -> dict:
+        if self.asks.person.projects is None:
+            return said
+
+        def mine(one: object) -> bool:
+            if not isinstance(one, dict):
+                return True
+            kind = next((k for k in ("copy", "job") if k in one), None)
+            return self.sees(one.get("source") or (self.source_of("jobs", one[kind]) if kind else None) or (self.source_of("schedules", one["name"]) if "when" in one else None))
+
+        return {k: [one for one in v if mine(one)] if isinstance(v, list) else {s: x for s, x in v.items() if self.sees(s)} if k == "spent" else v for k, v in said.items()}
+
     def env(self) -> dict[str, str]:
         """The command knows for whom it acts."""
         return os.environ | {"NOBODY_PERSON": self.asks.person.name, "NOBODY_ROLE": self.asks.person.role}
 
     def me(self) -> dict:
         person = self.asks.person
-        return {"name": person.name, "role": person.role, "until": person.until, "may": sorted(people.ROLES[person.role])}
+        return {"name": person.name, "role": person.role, "until": person.until, "projects": person.projects, "may": sorted(people.ROLES[person.role])}
 
     # What there is.
 
     def journal(self, job: str) -> dict:
         path = self.jobs / f"{job}.json"
         if JOB.fullmatch(job) and (wait := self.waits(job)):
-            return {"job": job, "what": "make", "result": "waiting", "person": wait["person"], "released": False, "stages": [], "proof": False}
+            return {"job": job, "what": "make", "result": "waiting", "source": self.sources.get(job) or policies.looked(Path(wait["line"][1].partition("=")[2]), self.home).get("source"), "person": wait["person"], "released": False, "stages": [], "proof": False}
         one = self.running.get(job)
         if one and not path.exists():
             # Started here, and it has not come to its first line yet, or never will.
             if one.poll() is None:
-                return {"job": job, "what": "make", "result": "running", "released": False, "stages": [], "proof": False}
+                return {"job": job, "what": "make", "result": "running", "source": self.sources.get(job), "released": False, "stages": [], "proof": False}
             last = (self.jobs / f"{job}.log").read_text(errors="replace").strip().splitlines() or ["it said nothing"]
-            return {"job": job, "what": "make", "result": "interrupted", "why": last[-1][:300], "released": False, "stages": [], "proof": False}
+            return {"job": job, "what": "make", "result": "interrupted", "source": self.sources.get(job), "why": last[-1][:300], "released": False, "stages": [], "proof": False}
         if not JOB.fullmatch(job) or not path.exists():
             raise Problem(404, "there is no such job")
         told = json.loads(path.read_text(encoding="utf-8"))
@@ -181,6 +241,7 @@ class Service:
         with self.lock:
             if job in self.running or (self.jobs / f"{job}.json").exists() or self.waits(job):
                 return 200, {"job": job}
+            self.sources[job] = policies.looked(path, self.home).get("source", "")
             line = ["make", f"--policy={path}", *self.more(asked, "name", "capture", "incident")]
             if now := self.busy():
                 if not asked.get("wait"):
@@ -274,6 +335,15 @@ class Service:
         except Refused as why:
             raise Problem(404, str(why)) from None
 
+    def records(self) -> str:
+        with tempfile.TemporaryDirectory() as folder:
+            self.now("records", "report", f"--out={folder}/it.html")
+            return Path(folder, "it.html").read_text(encoding="utf-8")
+
+    def invite(self, asked: dict) -> dict:
+        given = ["person", "add" if asked.get("service") else "invite", asked["name"], f"--role={asked['role']}", *self.more(asked, "days", "email"), *(f"--project={p}" for p in asked.get("projects", []))]
+        return self.now(*given, *(["--service"] if asked.get("service") else []))
+
     def pack(self, name: str) -> bytes:
         with tempfile.TemporaryDirectory() as folder:
             self.now("incident", "export", name, f"--out={folder}/it.zip")
@@ -320,6 +390,8 @@ class Route:
         """As the SDKs call it: incidents, incident, add_incident, close_incident, remove_incident."""
         parts = [p for p in self.path.split("/")[2:] if not p.startswith("{")]
         one = parts[0]
+        if one == "people":
+            return {"GET": "people", "POST": "add_person", "PUT": "set_person", "DELETE": "remove_person"}[self.method]
         for many, single in (("ies", "y"), ("xes", "x"), ("s", "")):
             if one.endswith(many):
                 one = one.removesuffix(many) + single
@@ -366,6 +438,12 @@ ROUTES: list[Route] = [
     Route("POST", "/v1/jobs/{job}/open", "open", "Read the copy again and start a sealed machine from it", lambda s, m, b, k: (200, s.open(*m))),
     Route("POST", "/v1/jobs/{job}/close", "open", "Remove the machine that an open made", lambda s, m, b, k: (200, s.close(*m))),
     Route("POST", "/v1/jobs/{job}/approve", "approve", "Let the copy be opened, when its policy asks for another person's approval", lambda s, m, b, k: (200, s.approve(*m))),
+    Route("GET", "/v1/records", "audit", "A page about the last 30 days: copies, approvals, security events, who may do what", lambda s, m, b, k: (200, s.records())),
+    Route("GET", "/v1/people", "audit", "Who may use this, as what, and which projects each sees", lambda s, m, b, k: (200, {"people": [people.shown(p) for p in s.people.all()]})),
+    Route("POST", "/v1/people", "admin", "Invite somebody, which answers a code for them, or add a service, which answers its token. Either is shown once", lambda s, m, b, k: (201, s.invite(b)), {"name": "name", "role": "name", "projects?": "names", "days?": "integer", "email?": "string", "service?": "boolean"}),
+    Route("PUT", "/v1/people/{name}", "admin", "Another role, other projects, or access for so many days from now", lambda s, m, b, k: (200, s.now("person", "change", *m, *s.more(b, "role", "days"), *(f"--project={p}" for p in b.get("projects", [])), *(["--all-projects"] if b.get("all_projects") else []))), {"role?": "name", "projects?": "names", "all_projects?": "boolean", "days?": "integer"}),
+    Route("DELETE", "/v1/people/{name}", "admin", "Take somebody's access away, at once", lambda s, m, b, k: (200, s.now("person", "remove", *m))),
+    Route("GET", "/v1/hooks", "audit", "Which programs are told what happens, by the host alone. Only the command adds one", lambda s, m, b, k: (200, {"hooks": [{"name": h.name, "host": h.host, "events": h.events, "sent": hooks.Hooks(s.home, s.jobs).sent(h.name)[-20:]} for h in hooks.Hooks(s.home, s.jobs).all()]})),
     Route("GET", "/v1/audit", "audit", "What was done, by whom, and whether the log is whole", lambda s, m, b, k: (200, s.audit.read())),
     Route("POST", "/v1/jobs/{job}/revoke", "revoke", "Let the copy never be opened again", lambda s, m, b, k: (200, s.revoke(*m))),
     Route("GET", "/v1/history", "read", "What every job found, oldest first", lambda s, m, b, k: (200, s.now("history"))),
@@ -475,13 +553,51 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
         def log_message(self, *_: object) -> None:
             pass
 
-        def answer(self, status: int, what: dict | str | bytes) -> None:
+        def answer(self, status: int, what: dict | str | bytes, **more: str) -> None:
             kind, body = ("application/json", json.dumps(what).encode()) if isinstance(what, dict) else ("text/html; charset=utf-8", what.encode()) if isinstance(what, str) else ("application/octet-stream", what)
             self.send_response(status)
-            for name, value in {"Content-Type": kind, "Content-Length": str(len(body)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": rules}.items():
+            for name, value in {"Content-Type": kind, "Content-Length": str(len(body)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": rules, **{k.replace("_", "-"): v for k, v in more.items()}}.items():
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
+
+        def session(self) -> str:
+            """The browser's, after a sign-in with the organisation's accounts. Another site can make a browser ask for something,
+            but not with a header of its own, so that whatever does more than read needs one."""
+            found = re.search(r"(?:^|;\s*)nobody_session=([A-Za-z0-9_-]{20,100})(?:;|$)", self.headers.get("Cookie") or "")
+            return found[1] if found and (self.command == "GET" or self.headers.get("X-Nobody") == "1") else ""
+
+        def doors(self, path: str, raw: bytes) -> bool:
+            """Ways in, before anybody is known."""
+            home = service.url or f"http://{self.headers.get('Host')}"
+            cookie = "; Path=/; HttpOnly; SameSite=Strict" + ("; Secure" if service.url else "")
+            try:
+                if (self.command, path) == ("GET", "/v1/door"):
+                    self.answer(200, {"sso": bool(service.door.set)})
+                elif (self.command, path) == ("GET", "/sign-in"):
+                    self.answer(302, "", Location=service.door.start(f"{home}/callback"))
+                elif (self.command, path) == ("GET", "/callback"):
+                    asked = urllib.parse.parse_qs(self.path.partition("?")[2])
+                    person, token = service.door.finish(*(asked.get(k, [""])[0] for k in ("state", "code")))
+                    service.audit.write(person.name, "sign in", "", "done")
+                    # A page of its own and no redirect: a browser keeps back a strict cookie on a way that began elsewhere.
+                    self.answer(200, '<!doctype html><meta http-equiv="refresh" content="0;url=/"><a href="/">Signed in. Go on</a>', Set_Cookie=f"nobody_session={token}{cookie}; Max-Age={sso.HOURS * 3600}")
+                elif (self.command, path) == ("POST", "/sign-out") and self.headers.get("X-Nobody") == "1":
+                    service.door.end(self.session())
+                    self.answer(200, {"signed": "out"}, Set_Cookie=f"nobody_session={cookie}; Max-Age=0")
+                elif (self.command, path) == ("POST", "/v1/join"):
+                    try:
+                        code = json.loads(raw)["code"]
+                    except (ValueError, KeyError, TypeError):
+                        raise Problem(400, "the body has a code") from None
+                    person, token = service.people.join(str(code))
+                    service.audit.write(person.name, "join", "", "done")
+                    self.answer(200, {"name": person.name, "role": person.role, "token": token})
+                else:
+                    return False
+            except Refused as why:
+                raise Problem(403, str(why)) from None
+            return True
 
         def act(self) -> None:
             path = self.path.partition("?")[0]
@@ -491,10 +607,12 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                 self.close_connection = True
                 raise Problem(413, "the body is too long")
             # A page elsewhere could give this computer's address a name of its own.
-            if self.headers.get("Host") not in {f"{h}:{port()}" for h in ("127.0.0.1", "localhost")}:
+            if self.headers.get("Host") not in {f"{h}:{port()}" for h in ("127.0.0.1", "localhost")} | ({service.url.removeprefix("https://")} if service.url else set()):
                 raise Problem(421, "this service answers to 127.0.0.1 and localhost only")
             if self.command == "GET" and path == "/":
                 return self.answer(200, web.decode())
+            if self.doors(path, raw):
+                return None
             if self.command == "GET" and path == "/v1/openapi.json":
                 return self.answer(200, openapi())
             for route in ROUTES:
@@ -503,12 +621,14 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                     continue
                 method, form, right, do = route.method, route.path, route.right, route.do
                 kind, _, given = (self.headers.get("Authorization") or "").partition(" ")
-                person = service.who(given) if kind == "Bearer" else None
+                person = service.who(given) if kind == "Bearer" else service.door.who(self.session())
                 if not person:
                     raise Problem(401, "a token is needed")
                 service.asks.person = person
                 if method == "GET" and person.may(right):
-                    return self.answer(*do(service, names, {}, None))
+                    service.fence(route, names, {})
+                    code, said = do(service, names, {}, None)
+                    return self.answer(code, service.cut(said) if isinstance(said, dict) and not names and form != "/v1/me" else said)
                 # As in "open jobs", "new incidents": what was done, and to which kind of thing when it is not a job.
                 parts = [p for p in form.split("/")[2:] if not p.startswith("{")]
                 did = {"DELETE": "cancel"}.get(method, "make") if form.startswith("/v1/jobs") and len(parts) == 1 else parts[1] if parts[0] == "jobs" else f"{parts[1] if len(parts) > 1 else 'remove' if method == 'DELETE' else 'add'} {parts[0]}"
@@ -523,6 +643,7 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                     if not isinstance(body, dict):
                         raise Problem(400, "the body is not an object")
                     checked(route, body)
+                    service.fence(route, names, body)
                     code, said = do(service, names, body, self.headers.get("Idempotency-Key"))
                     to, came = to or (str(said.get("job") or said.get("name") or "") if isinstance(said, dict) else ""), "done"
                 except Problem as why:

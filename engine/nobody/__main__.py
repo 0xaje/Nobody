@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import captures, compare, copies, desk, detect, environments, evidence, fixes, group, hooks, incidents, library, people, policies, policy, recover, release, report, resources, schedules, serve, workspaces
+from . import captures, compare, copies, desk, detect, environments, evidence, fixes, group, hooks, incidents, library, office, people, policies, policy, recover, release, report, resources, schedules, serve, sso, workspaces
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -21,7 +21,7 @@ from .pipeline import Job
 from .sever import Severer
 from .turn import turn
 
-MORE = {"compare": compare, "regress": compare, "history": compare, "workspace": workspaces, "fix": fixes, "incident": incidents, "capture": captures, "copy": copies, "resources": resources, "env": environments, "schedule": schedules, "policy": policies}
+MORE = {"compare": compare, "regress": compare, "history": compare, "workspace": workspaces, "fix": fixes, "incident": incidents, "capture": captures, "copy": copies, "resources": resources, "env": environments, "schedule": schedules, "policy": policies, "records": office}
 """Commands that a module of their own takes care of."""
 HOME = Path(os.environ.get("NOBODY_HOME", Path.home() / ".nobody"))
 
@@ -68,10 +68,22 @@ def arguments() -> argparse.Namespace:
     yes.add_argument("job")
     who = do.add_parser("person", help="who may use the API, and as what").add_subparsers(dest="person", required=True)
     who.add_parser("list")
-    new = who.add_parser("add", help="shows the person's token, once")
-    new.add_argument("name")
-    new.add_argument("--role", choices=list(people.ROLES), required=True)
-    new.add_argument("--days", type=int, help="the token ends after so many days")
+    for what, words in (("add", "shows the person's token, once"), ("invite", "shows a code, once, that the person changes for a token in the web page"), ("change", "the role, the projects, or how long")):
+        new = who.add_parser(what, help=words)
+        new.add_argument("name")
+        new.add_argument("--role", choices=list(people.ROLES), required=what != "change")
+        new.add_argument("--days", type=int, help="access ends after so many days")
+        new.add_argument("--project", action="append", help="sees only this project; may be given several times")
+        if what == "change":
+            new.add_argument("--all-projects", action="store_true")
+        else:
+            new.add_argument("--service", action="store_true", help="a program, and not a person")
+            new.add_argument("--email", help="who signs in with this address is this person")
+    sign = do.add_parser("sso", help="sign in with the organisation's own accounts (OpenID Connect)").add_subparsers(dest="sso", required=True)
+    new = sign.add_parser("set", help="the client's secret is read from standard input")
+    new.add_argument("issuer", help="such as https://accounts.example.com")
+    new.add_argument("client")
+    sign.add_parser("off")
     who.add_parser("remove").add_argument("name")
     do.add_parser("audit", help="what was done, and whether the log is whole")
     tell = do.add_parser("hook", help="tell other programs what happened, while nobody serve runs").add_subparsers(dest="hook", required=True)
@@ -85,6 +97,7 @@ def arguments() -> argparse.Namespace:
     web = do.add_parser("serve", help="the HTTP API and the web page, for this computer only")
     web.add_argument("--policies", type=Path, required=True, help="the folder with the policies that may be used")
     web.add_argument("--port", type=int, default=8765)
+    web.add_argument("--url", help="where people reach it, when something in front of it adds https: https://nobody.example.com")
     do.add_parser("copies", help="list the verified copies that there are")
     do.add_parser("expire", help="remove copies whose time is over")
     for module in dict.fromkeys(MORE.values()):
@@ -173,11 +186,15 @@ def main() -> int:
                 one = people.approve(given.jobs, given.job, evidence.verify(judge, file, trust, revoked), people.me())
                 answer(one, f"approved by {one['person']}: {given.job}")
             elif given.person == "list":
-                there = [{"name": p.name, "role": p.role, "until": p.until} for p in everyone.all()]
-                answer({"people": there}, "\n".join(f"{p['name']:20} {p['role']:10} {'until ' + report.when(p['until']) if p['until'] else ''}" for p in there) or "nobody yet")
-            elif given.person == "add":
-                token = everyone.add(given.name, given.role, given.days)
-                answer({"name": given.name, "role": given.role, "token": token}, f"The token of {given.name}, shown only now:\n{token}")
+                there = [people.shown(p) for p in everyone.all()]
+                answer({"people": there}, "\n".join(f"{p['name']:20} {p['role']:10} {'invited ' if p['invited'] else ''}{', '.join(p['projects']) if p['projects'] is not None else 'all projects'} {'until ' + report.when(p['until']) if p['until'] else ''}" for p in there) or "nobody yet")
+            elif given.person == "change":
+                one = everyone.change(given.name, given.role, given.project, given.all_projects, given.days)
+                answer(people.shown(one), f"changed: {given.name}")
+            elif given.person in ("add", "invite"):
+                invited = given.person == "invite"
+                token = everyone.add(given.name, given.role, given.days or (7 if invited else None), given.project, "service" if given.service else "person", given.email, invited)
+                answer({"name": given.name, "role": given.role, "code" if invited else "token": token}, f"The {'code' if invited else 'token'} of {given.name}, shown only now:\n{token}")
             else:
                 everyone.remove(given.name)
                 answer({"removed": given.name}, f"removed: {given.name}")
@@ -187,6 +204,21 @@ def main() -> int:
         # What comes through the API is logged there, with how it ended.
         if "NOBODY_PERSON" not in os.environ and (given.do == "approve" or given.person != "list"):
             audit.write(people.me(), given.do if given.do == "approve" else f"{given.person} person", given.job if given.do == "approve" else given.name, "done")
+        return 0
+
+    if given.do == "sso":
+        door = sso.SignOn(HOME)
+        try:
+            if given.sso == "set":
+                told = door.begin_with(given.issuer, given.client, sys.stdin.readline().strip())
+            else:
+                door.path.unlink(missing_ok=True)
+                told = {"issuer": None}
+        except Refused as why:
+            answer({"why": str(why)}, f"refused: {why}")
+            return 1
+        audit.write(people.me(), f"{given.sso} sso", "", "done")
+        answer(told, f"people sign in at {told['issuer']}" if told["issuer"] else "single sign-on is off")
         return 0
 
     if given.do == "hook":
@@ -244,7 +276,7 @@ def main() -> int:
         return 0
 
     if given.do == "serve":
-        service = serve.Service(jobs=given.jobs, policies=given.policies, key=given.key, programs=given.programs, home=HOME)
+        service = serve.Service(jobs=given.jobs, policies=given.policies, key=given.key, programs=given.programs, home=HOME, url=given.url)
         server = serve.serve(service, given.port)
         hooks.Hooks(HOME, given.jobs).watch()
         service.runner.watch()
@@ -277,7 +309,7 @@ def main() -> int:
             over = library.expired(given.jobs)
             for copy in over:
                 library.remove(Cluster(client), given.jobs, copy, "expired")
-            gone = {"removed": [c.job for c in over], "workspaces": workspaces.over(here, client), "captures": captures.over(here, client)}
+            gone = {"removed": [c.job for c in over], "workspaces": workspaces.over(here, client), "captures": captures.over(here, client), "evidence": office.over(here)}
             answer(gone, "\n".join(f"removed: {one}" for some in gone.values() for one in some) or "none has expired")
             return 0
 
