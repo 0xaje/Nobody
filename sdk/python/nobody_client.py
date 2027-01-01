@@ -367,6 +367,14 @@ class Nobody:
         """More or fewer processors and MiB of memory, up to what its source had."""
         return self.call("POST", f"/v1/workspaces/{self._name(name)}/size", {"cpus": cpus, "memory": memory})
 
+    def standin_workspace(self, name: str, *, services: str) -> dict:
+        """Programs of Nobody's in place of outside services, such as smtp.example.com:25=mail: they take all and send nothing on."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/standin", {"services": services})
+
+    def workspace_traffic(self, name: str) -> dict:
+        """What the app sent to the stand-ins, and what it tries to reach in vain."""
+        return self.call("GET", f"/v1/workspaces/{self._name(name)}/traffic")
+
     def online_workspace(self, name: str, *, on: bool) -> dict:
         """Let it reach the outside, or seal it again. Operators only, and never an agent's."""
         return self.call("POST", f"/v1/workspaces/{self._name(name)}/online", {"on": on})

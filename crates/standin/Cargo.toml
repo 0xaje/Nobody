@@ -1,0 +1,9 @@
+[package]
+name = "nobody-standin"
+version = "0.1.0"
+edition = "2021"
+description = "Stands in for mail and web services inside a sealed copy, and writes down what the app tried to send"
+license = "Apache-2.0"
+
+[dependencies]
+serde_json = "1"

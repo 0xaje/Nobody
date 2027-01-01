@@ -202,3 +202,15 @@ def test_no_body_can_bring_an_option():
         with pytest.raises(serve.Problem):
             serve.checked(route, body)
     assert len({r.name for r in serve.ROUTES}) == len(serve.ROUTES)
+
+
+def test_what_tries_to_get_out_is_read_from_the_kernels_table():
+    table = "  sl  local_address rem_address   st\n   0: 0100007F:1F40 00000000:0000 0A\n   1: 0200000A:9C40 01010101:01BB 02\n   2: 0200000A:9C41 08080808:0035 01\n"
+    table += "   3: 00000000000000000000000000000000:9C42 B80D0120000000000000000001000000:0050 02\n"
+    assert workspaces.trying(table) == ["1.1.1.1 port 443", "2001:db8::1 port 80"]
+
+
+@pytest.mark.parametrize("service", ["smtp.example.com", "smtp:25=fax", "a b:25=mail", "x:99999=web", "-x:25=mail", "$(id):25=mail"])
+def test_a_stand_in_has_a_plain_name(service):
+    with pytest.raises(Refused, match="a service is"):
+        workspaces.stand_in(None, None, {"name": "w", "until": 1 << 40, "asleep": False}, [service])

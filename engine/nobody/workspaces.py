@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ipaddress
 import json
 import os
+import re
 import shlex
 import socket
 import subprocess
@@ -296,6 +298,10 @@ def commands(do: argparse._SubParsersAction) -> None:
     one = then.add_parser("online", help="let it reach the outside, or seal it again")
     one.add_argument("name")
     one.add_argument("state", choices=["on", "off"])
+    one = then.add_parser("standin", help="programs of ours in place of outside services that the app calls: they take all and send nothing on")
+    one.add_argument("name")
+    one.add_argument("services", nargs="+", help="such as smtp.example.com:25=mail or api.pay.example:80=web")
+    then.add_parser("traffic", help="what the app sent to the stand-ins, and what it tries to reach in vain").add_argument("name")
     one = then.add_parser("run", help="one command in it")
     one.add_argument("name")
     one.add_argument("--seconds", type=int, default=120)
@@ -371,7 +377,14 @@ def run(given: argparse.Namespace, desk: Desk) -> int:
             note(desk, given.name, "check", **said)
             desk.answer({"name": given.name} | said, f"the app: {said['health']}\nthe bug: {said['bug']}")
             return 0
-        if what == "size":
+        if what == "traffic":
+            said = traffic(client, one)
+            lines = [f"{report.when(s['at'])}  {s['to']}  {s.get('method', '')} {s.get('path', '')}  {s.get('bytes', 0)} bytes" for s in said["sent"]] + [f"trying in vain: {t}" for t in said["trying"]]
+            desk.answer(said, "\n".join(lines) or "nothing yet")
+            return 0
+        if what == "standin":
+            one = stand_in(desk, client, one, given.services)
+        elif what == "size":
             awake(one)
             got = size(client, one["machine"], given.cpus, given.memory)
             one = records(desk.home).change(given.name, lambda r: r.update(got))
@@ -434,6 +447,51 @@ def run(given: argparse.Namespace, desk: Desk) -> int:
     note(desk, given.name, what, **{k: getattr(given, k) for k in ("cpus", "memory", "state") if getattr(given, k, None)})
     desk.answer(one, f"{what}: done")
     return 0
+
+
+STAND_IN = """set -e
+while read -r address host; do grep -q " $host$" /etc/hosts || echo "$address $host" >>/etc/hosts; done
+nohup /run/nobody-standin /run/nobody-standin.log "$@" >/run/nobody-standin.said 2>&1 </dev/null &
+for i in 1 2 3 4 5 6 7 8 9 10; do grep -q ready /run/nobody-standin.said 2>/dev/null && exit 0; sleep 0.3; done; cat /run/nobody-standin.said >&2; exit 1"""
+SERVICE = re.compile(r"([a-z0-9]([a-z0-9.-]{0,200}[a-z0-9])?):(\d{1,5})=(mail|web)\Z")
+TRYING = "cat /run/nobody-standin.log 2>/dev/null; echo; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true"
+
+
+def stand_in(desk: Desk, client: virtax.Client, one: dict, services: list[str]) -> dict:
+    """Programs of ours in the place of the outside services that the app calls: no mail and no payment can get out, and the app
+    goes on as if they had. Each service has an address of its own inside the machine, which its name there leads to."""
+    awake(one)
+    if one.get("stand_ins"):
+        raise Refused("it has stand-ins already: " + ", ".join(one["stand_ins"]))
+    found = [SERVICE.match(s) for s in services]
+    if not services or len(services) > 20 or not all(f and 0 < int(f[3]) < 1 << 16 for f in found):
+        raise Refused("a service is NAME:PORT=mail or NAME:PORT=web, such as smtp.example.com:25=mail")
+    hosts = {h: f"127.0.1.{n}" for n, h in enumerate(dict.fromkeys(f[1] for f in found if f), 1)}
+    guest = Guest(client, one["machine"])
+    guest.put("/run/nobody-standin", (desk.programs / "nobody-standin").read_bytes())
+    lines = "".join(f"{address} {host}\n" for host, address in hosts.items()).encode()
+    guest.must("starting the stand-ins", ["sh", "-c", STAND_IN, "sh", *(f"{f[1]}:{f[3]}={hosts[f[1]]}:{f[3]}={f[4]}" for f in found if f)], lines)
+    return records(desk.home).change(one["name"], lambda r: r.update(stand_ins=services))
+
+
+def traffic(client: virtax.Client, one: dict) -> dict:
+    """What the app sent to the stand-ins, and which addresses outside it is trying to reach at this moment, in vain."""
+    awake(one)
+    said, _, table = Guest(client, one["machine"]).must("looking at the network", ["sh", "-c", TRYING]).decode(errors="replace").partition("\n\n")
+    sent = [json.loads(line) for line in said.splitlines() if line.startswith("{")]
+    return {"name": one["name"], "sent": sent[-500:], "count": len(sent), "trying": trying(table)}
+
+
+def trying(table: str) -> list[str]:
+    """Connections that were asked for and not answered (state 02), from the kernel's own tables."""
+    out = set()
+    for line in table.splitlines():
+        parts = line.split()
+        if len(parts) > 3 and parts[3] == "02":
+            address, port = parts[2].split(":")
+            raw = b"".join(bytes.fromhex(address[n : n + 8])[::-1] for n in range(0, len(address), 8))
+            out.add(f"{ipaddress.ip_address(raw)} port {int(port, 16)}")
+    return sorted(out)
 
 
 def whole_path(path: str) -> str:

@@ -12,7 +12,7 @@ wake() { boxd machine exec "$name" -- "sudo date -u -s @$(date +%s) && date -u" 
 on() { boxd machine exec "$name" -- "$@"; }
 sync() {
     tar -C "$here" --exclude=target --exclude=.git --exclude=.nobody -cz . | on 'mkdir -p ~/nobody && tar -xz -C ~/nobody'
-    [ -z "${1:-}" ] || tar -C "$1" -cz nobody-check nobody-clean nobody-proof nobody-sever nobody_wipe.ko | on 'mkdir -p ~/bin && tar -xz -C ~/bin && chmod 755 ~/bin/nobody-*'
+    [ -z "${1:-}" ] || tar -C "$1" -cz nobody-check nobody-clean nobody-proof nobody-sever nobody-standin nobody_wipe.ko | on 'mkdir -p ~/bin && tar -xz -C ~/bin && chmod 755 ~/bin/nobody-*'
 }
 case "${1:-}" in
 make)

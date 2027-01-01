@@ -353,6 +353,14 @@ export class Nobody {
   async sizeWorkspace(name: string, body: { cpus?: number; memory?: number } = {}): Promise<Record<string, unknown>> {
     return this.#json("POST", `/v1/workspaces/${this.#name(name)}/size`, body);
   }
+  /** Programs of Nobody's in place of outside services, such as smtp.example.com:25=mail: they take all and send nothing on. */
+  async standinWorkspace(name: string, body: { services: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/standin`, body);
+  }
+  /** What the app sent to the stand-ins, and what it tries to reach in vain. */
+  async workspaceTraffic(name: string): Promise<Record<string, unknown>> {
+    return this.#json("GET", `/v1/workspaces/${this.#name(name)}/traffic`);
+  }
   /** Let it reach the outside, or seal it again. Operators only, and never an agent's. */
   async onlineWorkspace(name: string, body: { on: boolean }): Promise<Record<string, unknown>> {
     return this.#json("POST", `/v1/workspaces/${this.#name(name)}/online`, body);
