@@ -6,10 +6,14 @@ inputs:
   fresh: {description: "true: make a new copy even if a valid one exists", default: "false"}
   nobody: {description: The nobody command, default: nobody}
   out: {description: A folder for the signed file and the report, default: nobody-out}
+  env-file: {description: "A shell file on the runner with virtax's address and token, read before. Keeps them out of the workflow and its log", default: ""}
+outputs:
+  result: {description: "passed, failed or untested", value: "${{ steps.run.outputs.result }}"}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: run
+      shell: bash
       # Through the environment, so that no input is read as a command.
       env:
         POLICY: ${{ inputs.policy }}
@@ -17,6 +21,8 @@ runs:
         FRESH: ${{ inputs.fresh }}
         NOBODY: ${{ inputs.nobody }}
         OUT: ${{ inputs.out }}
+        ENV_FILE: ${{ inputs.env-file }}
       run: |
+        [ -z "$ENV_FILE" ] || . "$ENV_FILE"
         fresh=(); [ "$FRESH" != true ] || fresh=(--fresh)
         exec python3 "$GITHUB_ACTION_PATH/ci/run.py" --policy "$POLICY" --test "$TEST" --nobody "$NOBODY" --out "$OUT" "${fresh[@]}"

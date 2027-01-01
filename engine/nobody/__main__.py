@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import evidence, group, library, people, policy, recover, release, report, serve
+from . import evidence, group, hooks, library, people, policy, recover, release, report, serve
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -69,6 +69,14 @@ def arguments() -> argparse.Namespace:
     new.add_argument("--days", type=int, help="the token ends after so many days")
     who.add_parser("remove").add_argument("name")
     do.add_parser("audit", help="what was done, and whether the log is whole")
+    tell = do.add_parser("hook", help="tell other programs what happened, while nobody serve runs").add_subparsers(dest="hook", required=True)
+    tell.add_parser("list")
+    new = tell.add_parser("add", help="shows the secret that messages are signed with, once")
+    new.add_argument("name")
+    new.add_argument("url", help="https://..., or http:// on this computer; - reads it from standard input")
+    new.add_argument("--event", action="append", default=[], choices=hooks.EVENTS, help="only these; may be given several times")
+    for what, words in (("remove", None), ("test", "send a message of the type hook.test now")):
+        tell.add_parser(what, help=words).add_argument("name")
     web = do.add_parser("serve", help="the HTTP API and the web page, for this computer only")
     web.add_argument("--policies", type=Path, required=True, help="the folder with the policies that may be used")
     web.add_argument("--port", type=int, default=8765)
@@ -140,6 +148,29 @@ def main() -> int:
             audit.write(people.me(), given.do if given.do == "approve" else f"{given.person} person", given.job if given.do == "approve" else given.name, "done")
         return 0
 
+    if given.do == "hook":
+        every = hooks.Hooks(HOME, given.jobs)
+        try:
+            if given.hook == "list":
+                there = [{"name": h.name, "host": h.host, "events": h.events, "last": next((s for s in reversed(every.sent(h.name)) if s["came"] != "before the hook"), None)} for h in every.all()]
+                answer({"hooks": there}, "\n".join(f"{h['name']:20} {h['host']:30} " + (f"{report.when(h['last']['at'])}  {h['last']['type']}  {h['last']['came']}" if h["last"] else "nothing sent yet") for h in there) or "no hooks")
+                return 0
+            if given.hook == "test":
+                wrong = every.test(given.name)
+                answer({"arrived": not wrong, "why": wrong}, wrong or "arrived")
+                return 1 if wrong else 0
+            if given.hook == "add":
+                secret = every.add(given.name, sys.stdin.readline().strip() if given.url == "-" else given.url, given.event)
+                answer({"name": given.name, "secret": secret}, f"The secret of {given.name}, shown only now:\n{secret}")
+            else:
+                every.remove(given.name)
+                answer({"removed": given.name}, f"removed: {given.name}")
+        except Refused as why:
+            answer({"why": str(why)}, f"refused: {why}")
+            return 1
+        audit.write(people.me(), f"{given.hook} hook", given.name, "done")
+        return 0
+
     if given.do == "revoke":
         if not (given.jobs / f"{given.job}.json").exists():
             print(f"no job is called {given.job}", file=sys.stderr)
@@ -174,6 +205,7 @@ def main() -> int:
     if given.do == "serve":
         service = serve.Service(jobs=given.jobs, policies=given.policies, key=given.key, programs=given.programs, home=HOME)
         server = serve.serve(service, given.port)
+        hooks.Hooks(HOME, given.jobs).watch()
         print(f"http://127.0.0.1:{server.server_address[1]}/\nThe token is in {HOME / 'api.token'}; {HOME / 'api-read.token'} can only read.", flush=True)
         try:
             server.serve_forever()

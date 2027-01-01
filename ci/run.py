@@ -84,10 +84,17 @@ def main() -> int:
             (given.out / proof.name).write_bytes(proof.read_bytes())
             nobody(command, "report", str(proof), "--out", str(given.out / f"{proof.stem}.html"))
         return code
+    except OSError as why:
+        # Python would end with 1, which here says that the test failed.
+        say(f"nothing was tested: {why}")
+        return 3
     finally:
         if machine.get("opened"):
             left = nobody(command, "close", machine["job"])[0]
             say("the machine was removed" if left == 0 else "the machine is still there: run `nobody recover`")
+        if out := os.environ.get("GITHUB_OUTPUT"):
+            with open(out, "a", encoding="utf-8") as file:
+                file.write(f"result={ {0: 'passed', 1: 'failed'}.get(code, 'untested')}\n")
         if page := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(page, "a", encoding="utf-8") as file:
                 file.write("\n".join(lines) + "\n")

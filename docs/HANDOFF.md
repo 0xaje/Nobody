@@ -1,15 +1,15 @@
-# Handoff, 31 December 2026
+# Handoff, 1 January 2027
 
 Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS.md` (the truth), `DECISIONS.md`, then this.
 
 ## Next steps, in order
 
-1. `action.yml` inside GitHub Actions, on a runner of our own.
-2. The rest of `SPEC.md` that `STATUS.md` does not call working: webhooks first, then the later layers.
+1. Look at the newest "public run" on GitHub: since 1 January it also uses `action.yml`, on GitHub's own machine. If it passed, write that in `STATUS.md` (F23).
+2. The rest of `SPEC.md` that `STATUS.md` does not call working.
 3. The team's own steps are in `docs/SUBMIT.md`.
 
 Done with the final programs: ten runs in a row, `killed.py`, the help desk with SQLite and with MySQL, `planted.py`, `proof.py`, the shop with Redis,
-`source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, two connected machines, and the first public run on GitHub.
+`source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, `hooks.py`, two connected machines, and the first public run on GitHub.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 
@@ -40,7 +40,7 @@ or FAILED: `proof.py` (40 s), `planted.py`, `source_gone.py` (it deletes `shop-p
 
 `lab/boxd.sh` makes and uses a machine there; its steps were first done by hand on 31 December, and the script as a whole has
 been run from nothing (about 100 s). The organisers confirmed 0.1.27 on Boxd's kernel 6.18.0-boxd7; it needs `linux-headers-$(uname -r)`, which
-`lab/install-virtax.sh` adds. A whole job takes about 2 minutes there. The machine has 8 processors and 32 GiB since 31 December. Hibernate the machine when idle: `lab/boxd.sh sleep`.
+`lab/install-virtax.sh` adds. A whole job takes about 2 minutes there. The machine has 8 processors and 32 GiB since 31 December. Wake it with `lab/boxd.sh wake`, which also sets its clock. Hibernate the machine when idle: `lab/boxd.sh sleep`.
 
 ## Keeping secrets out
 

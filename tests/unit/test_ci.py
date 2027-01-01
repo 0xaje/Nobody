@@ -27,22 +27,22 @@ def ci(tmp_path):
     (tmp_path / "new.proof").write_text("new")
     test = tmp_path / "test.sh"
 
-    def run(says, script="exit 0", *more, stop=False):
+    def run(says, script="exit 0", *more, stop=False, asks=True):
         base = {"open": [0, {"opened": "mch_1", "job": "job-9"}], "make": [0, {"job": "new", "result": "verified", "proof": str(tmp_path / "new.proof")}]}
         (tmp_path / "says.json").write_text(json.dumps(base | says))
         test.write_text(f"#!/bin/sh\necho $NOBODY_MACHINE >{tmp_path}/tested\n{script}\n")
         test.chmod(0o755)
-        for name in ("asked", "tested", "page"):
+        for name in ("asked", "tested", "page", "output"):
             (tmp_path / name).unlink(missing_ok=True)
         command = [sys.executable, "ci/run.py", "--policy", str(tmp_path / "policy.yaml"), "--test", str(test), "--jobs", str(tmp_path), "--nobody", f"{sys.executable} {tmp_path / 'nobody.py'}", *more]
-        one = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=os.environ | {"GITHUB_STEP_SUMMARY": str(tmp_path / "page")})
+        one = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=os.environ | {"GITHUB_STEP_SUMMARY": str(tmp_path / "page"), "GITHUB_OUTPUT": str(tmp_path / "output")})
         if stop:
             until = time.monotonic() + 10
             while not (tmp_path / "tested").exists() and time.monotonic() < until:
                 time.sleep(0.05)
             one.send_signal(signal.SIGTERM)
         out = one.communicate(timeout=30)[0]
-        return one.returncode, (tmp_path / "asked").read_text().split("\n")[:-1], out
+        return one.returncode, (tmp_path / "asked").read_text().split("\n")[:-1] if asks else [], out
 
     run.folder = tmp_path
     return run
@@ -80,3 +80,24 @@ def test_no_copy_is_not_a_pass_and_nothing_is_tested(ci):
 def test_a_cancelled_run_removes_the_machine_too(ci):
     code, asked, _ = ci(OLD, "sleep 3", stop=True)
     assert code == 3 and asked[-1] == "close job-9"
+
+
+def test_the_step_says_how_it_ended(ci):
+    for says, script, code, word in ((OLD, "exit 0", 0, "passed"), (OLD, "exit 7", 1, "failed"), ({"make": [3, {"result": "inconclusive"}]}, "exit 0", 3, "untested")):
+        assert ci(says, script)[0] == code and (ci.folder / "output").read_text() == f"result={word}\n"
+
+
+def test_the_action_is_what_the_runner_can_read():
+    yaml = pytest.importorskip("yaml")
+    action = yaml.safe_load(Path("action.yml").read_text())
+    [step] = action["runs"]["steps"]
+    assert step["id"] == "run" and all("${{" not in line for line in step["run"].splitlines())
+    run = yaml.safe_load(Path(".github/workflows/public-run.yml").read_text())
+    for one in run["jobs"]["copy"]["steps"]:
+        if one.get("uses") == "./":
+            assert set(one["with"]) <= set(action["inputs"])
+
+
+def test_without_the_command_nothing_was_tested(ci):
+    code, _, out = ci(OLD, "exit 0", "--nobody", "/there/is/no/nobody", asks=False)
+    assert code == 3 and "nothing was tested" in out and (ci.folder / "output").read_text() == "result=untested\n"

@@ -18,6 +18,10 @@ jobs:
         with: {policy: privacy.yaml, test: ./try-the-fix.sh}
 ```
 
+`env-file: /home/runner/virtax.env` names a file on the runner with virtax's address and token, so that neither is in the workflow
+or its log. The step's output `result` is `passed`, `failed` or `untested`. [public-run.yml](../.github/workflows/public-run.yml)
+uses this action on GitHub's own machine, with an example in place of production.
+
 GitLab: [gitlab.yml](gitlab.yml). Anything else: run `ci/run.py` and look at its exit code. 0: the test passed. 1: it failed.
 3: there was no copy that may be used, so nothing was tested. That is not a pass.
 

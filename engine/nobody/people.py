@@ -47,7 +47,7 @@ class Person:
 
 
 @contextmanager
-def _alone(path: Path) -> Iterator[None]:
+def alone(path: Path) -> Iterator[None]:
     """One writer at a time, also between programs."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with os.fdopen(os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
@@ -78,7 +78,7 @@ class People:
         if not NAME.fullmatch(name) or role not in ROLES or (days is not None and days < 1):
             raise Refused("a name has letters, digits and . _ -, a role is one of " + ", ".join(ROLES) + ", and days are 1 or more")
         given = secrets.token_urlsafe(32)
-        with _alone(self.path):
+        with alone(self.path):
             everyone = self.all()
             if any(p.name == name for p in everyone):
                 raise Refused(f"there is already somebody called {name}")
@@ -87,7 +87,7 @@ class People:
         return given
 
     def remove(self, name: str) -> None:
-        with _alone(self.path):
+        with alone(self.path):
             everyone = self.all()
             if all(p.name != name for p in everyone):
                 raise Refused(f"there is nobody called {name}")
@@ -108,7 +108,7 @@ def approve(jobs: Path, job: str, said: dict, person: str) -> dict:
     if not maker or maker == person:
         raise Refused(f"another person has to approve this: {person} had it made" if maker else "it is not known who had this copy made")
     one = {"job": job, "proof": hashlib.sha256(proof.read_bytes()).hexdigest(), "person": person, "at": int(time.time())}
-    with _alone(jobs / "approved"), (jobs / "approved").open("a", encoding="utf-8") as file:
+    with alone(jobs / "approved"), (jobs / "approved").open("a", encoding="utf-8") as file:
         file.write(json.dumps(one) + "\n")
     return one
 
@@ -138,7 +138,7 @@ class Audit:
         self.path = path
 
     def write(self, person: str, did: str, to: str, came: str) -> None:
-        with _alone(self.path):
+        with alone(self.path):
             lines = self.path.read_bytes().splitlines() if self.path.exists() else []
             before = hashlib.sha256(lines[-1]).hexdigest() if lines else self.START
             line = json.dumps({"at": int(time.time()), "person": person, "did": did, "to": to, "came": came, "before": before})

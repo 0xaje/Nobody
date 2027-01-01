@@ -3,6 +3,8 @@
 //   const job = await api.wait((await api.make("shop", "monday")).job, console.log);
 //   if (job.released) await api.open(job.job);
 
+import { createHmac, timingSafeEqual } from "node:crypto";
+
 export type Stage = { stage: string; state: string; seconds?: number };
 export type Result = "running" | "verified" | "refused" | "inconclusive" | "interrupted" | "opened" | "closed";
 export type Job = {
@@ -19,6 +21,17 @@ export class NobodyError extends Error {
     super(why);
     this.status = status;
   }
+}
+
+/** The message in a webhook, if Nobody signed it less than five minutes ago. Or an Error. `body` is the text as it came, before
+ *  any parsing. Remember the header webhook-id: the same message may come twice. */
+export function webhook(secret: string, headers: Record<string, string | undefined>, body: string, now = Date.now() / 1000): { type: string; data: Record<string, unknown> } {
+  const id = headers["webhook-id"] ?? "", at = headers["webhook-timestamp"] ?? "";
+  if (!/^[0-9]{1,12}$/.test(at) || Math.abs(now - Number(at)) > 300) throw new Error("an old message, or none of Nobody's");
+  const good = createHmac("sha256", Buffer.from(secret.replace(/^whsec_/, ""), "base64")).update(`${id}.${at}.${body}`).digest();
+  const given = (headers["webhook-signature"] ?? "").split(" ").filter((s) => s.startsWith("v1,")).map((s) => Buffer.from(s.slice(3), "base64"));
+  if (!given.some((s) => s.length === good.length && timingSafeEqual(s, good))) throw new Error("not signed with this secret");
+  return JSON.parse(body);
 }
 
 export class Nobody {

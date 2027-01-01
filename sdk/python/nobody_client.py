@@ -9,12 +9,15 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import re
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 
 class NobodyError(Exception):
@@ -23,6 +26,20 @@ class NobodyError(Exception):
     def __init__(self, status: int, why: str) -> None:
         super().__init__(why)
         self.status = status
+
+
+def webhook(secret: str, headers: Mapping[str, str], body: bytes, now: float | None = None) -> dict:
+    """The message in a webhook, if Nobody signed it less than five minutes ago. Or ValueError. Remember the header webhook-id:
+    the same message may come twice."""
+    told = {name.lower(): value for name, value in headers.items()}
+    name, at = told.get("webhook-id", ""), told.get("webhook-timestamp", "")
+    if not re.fullmatch(r"[0-9]{1,12}", at) or abs((time.time() if now is None else now) - int(at)) > 300:
+        raise ValueError("an old message, or none of Nobody's")
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    good = b"v1," + base64.b64encode(hmac.new(key, f"{name}.{at}.".encode() + body, hashlib.sha256).digest())
+    if not any(hmac.compare_digest(one.encode(), good) for one in told.get("webhook-signature", "").split(" ")):
+        raise ValueError("not signed with this secret")
+    return json.loads(body)
 
 
 class Nobody:

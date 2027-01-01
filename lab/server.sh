@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # From an empty, disposable Linux server to a verified copy. Run it on the server, from a clone of this repository, as a
 # user with passwordless sudo.
-#   lab/server.sh            everything below, in order; a step that was done is not done again
-#   lab/server.sh STEP...    only these: virtax programs patched module python shop job
+#   lab/server.sh            everything below but desk, in order; a step that was done is not done again
+#   lab/server.sh STEP...    only these: virtax programs patched module python shop job desk
 #
 # Needs Ubuntu 24.04, x86-64, KVM, a kernel of 6.17 or later, 16 GiB of memory and 60 GiB of disk. It installs virtax and
 # changes the system, so use only a server that you can erase. Most of its time goes to building virtax with our patch.
@@ -91,10 +91,15 @@ job() {
     "$venv/bin/nobody" report "$proof" --out "${proof%.proof}.html"
 }
 
+desk() {
+    . "$HOME/virtax.env"
+    bash "$here/examples/desk/up.sh"
+}
+
 for step in "${@:-all}"; do
     case $step in
     all) for one in virtax programs patched module python shop job; do say "$one"; "$one"; done ;;
-    virtax | programs | patched | module | python | shop | job) say "$step"; "$step" ;;
+    virtax | programs | patched | module | python | shop | job | desk) say "$step"; "$step" ;;
     *) sed -n '2,9p' "$0" >&2; exit 2 ;;
     esac
 done

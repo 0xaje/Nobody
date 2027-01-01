@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/public-run.yml, lab/server.sh, patches/**]
+    paths: [.github/workflows/public-run.yml, lab/server.sh, patches/**, action.yml, ci/run.py]
 permissions:
   contents: read
 concurrency:
@@ -28,6 +28,22 @@ jobs:
       - {name: Build the kernel module, run: lab/server.sh module 2>&1 | tee said}
       - {name: Make the example shop with its bug, run: lab/server.sh shop 2>&1 | tee said}
       - {name: Make a copy with nobody in it, run: lab/server.sh job 2>&1 | tee said}
+      # The action of this repository, as another project would use it: a fix is tested in a sealed copy, and without it the test fails.
+      - {name: Make the example help desk with its bug, run: lab/server.sh desk 2>&1 | tee said}
+      - name: "The action: a fix, tried in a copy"
+        id: fixed
+        uses: ./
+        env: {NOBODY_PROGRAMS: /home/runner/bin}
+        with: &with {policy: examples/desk/privacy.yaml, test: examples/desk/ci-test.sh, nobody: /home/runner/venv/bin/nobody, env-file: /home/runner/virtax.env, out: out}
+      - name: "The action: without the fix, which has to fail"
+        id: broken
+        continue-on-error: true
+        uses: ./
+        env: {NOBODY_PROGRAMS: /home/runner/bin, NO_FIX: "1"}
+        with: *with
+      - name: The action said passed, then failed
+        env: {SAID: "${{ steps.fixed.outputs.result }} ${{ steps.broken.outputs.result }} ${{ steps.broken.outcome }}"}
+        run: echo "$SAID" | tee said; [ "$SAID" = "passed failed failure" ]
       - name: Say what came out
         if: always()
         run: |
