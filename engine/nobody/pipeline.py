@@ -17,14 +17,14 @@ from pathlib import Path
 
 import virtax
 
-from . import detect, evidence, inventory, record, people, recover, sever
+from . import compare, detect, evidence, inventory, record, people, recover, sever
 from .adapters import Database, open_database
 from .adapters.redis import Redis
 from .check import Checker
 from .cluster import Cluster, Guest
 from .errors import Inconclusive, Refused
 from .policy import Credential, Policy
-from .release import LABEL
+from .release import LABEL, signed
 from .sever import Severer
 
 PROCESSES = (
@@ -211,8 +211,19 @@ class Job:
         """Signs what happened, however the job ended. The copy is released only when nobody-proof, reading the signed file
         alone, finds in it all that a release needs. Until then the journal says "running", which releases nothing."""
         ended = self.journal | {"result": result} | ({"why": why} if why else {})
+        def build() -> dict:
+            return evidence.build(ended, ends_after=self.policy.expires_after.total_seconds(), policy=rules, software=software, artifact=self.artifact)
+
         try:
-            told = evidence.build(ended, ends_after=self.policy.expires_after.total_seconds(), policy=self.rules(), software=self.software(), artifact=self.artifact)
+            rules, software = self.rules(), self.software()
+            told = build()
+            if result == "verified":
+                back = self.no_step_back(told)[1]
+                ended |= {"regression": self.journal["regression"]} if "regression" in self.journal else {}
+                if back and self.policy.regression:
+                    result, why = "refused", back
+                    ended |= {"result": result, "why": why}
+                told = build()
             new = self.proof.with_suffix(".unread")
             new.write_bytes(self.signer.sign(told, self.never))
             new.replace(self.proof)
@@ -242,6 +253,7 @@ class Job:
             "cache": self.policy.cache is not None,
             "group": self.group,
             "approval": self.policy.approval,
+            "regression": self.policy.regression,
             "health_check": evidence.file_digest(self.checks / self.policy.health),
             "bug_check": evidence.file_digest(self.checks / self.policy.bug),
         }
@@ -290,12 +302,36 @@ class Job:
             told["detected"] = {f"{s.field}: {s.kind}": s.rows for s in found}
             if missed := detect.unlisted(found, known):
                 raise Refused("columns look like personal data and are not in the policy: " + ", ".join(f"{s.field} ({s.kind}, {s.rows} rows)" for s in missed))
+        told["shape"] = self.shape(reader)
         # The reader is thrown away, so the bug can be tried in it. Without it here, keeping it would prove nothing.
         told["bug"] = self.script(reader, self.policy.bug, 90)
         told["copys_credentials_refused"] = self.keys_fit(reader, self.listed, copy=False)
         self.drop(reader)
         if told["bug"] != "present":
             raise Refused("the source does not show the bug")
+
+    def shape(self, guest: Guest) -> dict:
+        """What the source is made of, by name, so that a later job can tell what is new in it."""
+        ran = guest.must("listing processes", ["bash", "-c", PROCESSES]).decode().splitlines()
+        kept = guest.must("reading the programs to keep", ["sha256sum", "--", *self.policy.keep]).decode().splitlines()
+        return {
+            "columns": sorted(detect.every_column(open_database(guest, self.policy))),
+            "programs": sorted({line.split(" ", 2)[2].removesuffix(" (deleted)") for line in ran if not line.endswith("/nobody-clean")}),
+            "disks": sorted(str(d.name) for d in self.source.shape.devices if isinstance(d, virtax.BlockDevice)),
+            "versions": {path: digest for digest, path in (line.split(None, 1) for line in kept)},
+        }
+
+    def no_step_back(self, told: dict) -> tuple[list[dict], str | None]:
+        """How this job compares with the last verified one. Returns also why it must not be released, if it must not."""
+        last = compare.earlier(self.folder, told["source"]["machine"], told["policy"]["bug_check"])
+        if not last:
+            return [], None
+        said = evidence.verify(self.signer.program, last, self.signer.public, self.folder / "revoked")
+        if not said["genuine"]:
+            raise Inconclusive(f"{last.stem}, which this job is to be compared with, is not genuine")
+        found = compare.differences(signed(last), told)
+        self.journal["regression"] = {"with": last.stem, "found": found}
+        return found, f"checked less well than {last.stem}: " + "; ".join(compare.worse(found)) if compare.worse(found) else None
 
     def _run(self) -> None:
         with self.stage("capture") as told:

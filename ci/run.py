@@ -66,6 +66,9 @@ def main() -> int:
             say(f"copy: {proof.stem}, made earlier under this policy")
         else:
             done, told = nobody(command, "make", "--policy", str(given.policy), "--replace")
+            for one in (told.get("regression") or {}).get("found", []):
+                if one["how"] != "told":
+                    say(f"{'worse' if one['how'] == 'worse' else 'new, look at it'}: {one['text']}")
             if done:
                 say(f"no copy: {told.get('result', 'the command failed')}: {told.get('why', 'see the log')}")
                 return code

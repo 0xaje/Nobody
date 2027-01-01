@@ -99,7 +99,8 @@ def test_each_role_can_do_its_own_and_no_more_and_it_is_logged(tmp_path):
 
     try:
         asked = 0
-        for method, path, right, _, _ in serve.ROUTES:
+        for route in serve.ROUTES:
+            method, right, path = route.method, route.right, route.path.replace("{name}", "one")
             for role, rights in people.ROLES.items():
                 got = code(method, path.replace("{job}", "job-0123456789"), role)
                 assert (got == 403) == (right not in rights), (method, path, role)

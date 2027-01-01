@@ -86,6 +86,8 @@ class Policy:
     """A script that says connected when the machine finds the others of its group."""
     approval: bool = False
     """Whether another person than who had it made has to approve a copy before it is opened."""
+    regression: bool = False
+    """Whether a copy is refused when it was checked less well than the last verified one of the same machine and bug."""
 
 
 def _only(at: str, given: Any, known: set[str], needed: set[str]) -> dict[str, Any]:
@@ -158,11 +160,12 @@ def parse(text: str) -> Policy:
         raise BadPolicy("fields must list at least one field")
     checks = _only("checks", top["checks"], {"health", "bug", "together"}, {"health", "bug"})
     # What the policy may ask for is only ever stricter: none of these can be turned off yet.
-    require = _only("require", top.get("require") or {}, {"unread_pages", "matches", "separate_from_source", "approval"}, set())
+    require = _only("require", top.get("require") or {}, {"unread_pages", "matches", "separate_from_source", "approval", "no_step_back"}, set())
     if require.get("unread_pages", 0) != 0 or require.get("matches", 0) != 0:
         raise BadPolicy("require.unread_pages and require.matches can only be 0")
-    if not isinstance(require.get("approval", False), bool):
-        raise BadPolicy("require.approval must be true or false")
+    for rule in ("approval", "no_step_back", "separate_from_source"):
+        if not isinstance(require.get(rule, False), bool):
+            raise BadPolicy(f"require.{rule} must be true or false")
     if not isinstance(top["keep"], list) or not top["keep"]:
         raise BadPolicy("keep must list at least one program")
     detect, reviewed = top.get("detect") or [], top.get("reviewed") or []
@@ -195,6 +198,7 @@ def parse(text: str) -> Policy:
         expires_after=timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[span[2]]: int(span[1])}),
         separate=bool(require.get("separate_from_source", True)),
         approval=require.get("approval", False),
+        regression=require.get("no_step_back", False),
         digest=hashlib.sha256(text.encode()).hexdigest(),
         detect=tuple(detect),
         reviewed=tuple(reviewed),

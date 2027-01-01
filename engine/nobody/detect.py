@@ -52,6 +52,12 @@ def columns(database: Postgres) -> list[tuple[str, str, str, str]]:
     return [tuple(row) for row in json.loads(said or "[]")]
 
 
+def every_column(database: Database) -> list[str]:
+    if isinstance(database, Postgres):
+        return [f"{table}.{column}" if schema == "public" else f"{schema}.{table}.{column}" for schema, table, column, _ in columns(database)]
+    return [f"{table}.{column}" for table, column in database.columns()]
+
+
 def look(database: Database, wanted: tuple[str, ...]) -> tuple[list[Suspect], list[str]]:
     """The suspects, and the columns of kinds that were not looked into."""
     if not isinstance(database, Postgres):

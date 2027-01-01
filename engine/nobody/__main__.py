@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import evidence, group, hooks, library, people, policy, recover, release, report, serve
+from . import compare, desk, evidence, group, hooks, library, people, policy, recover, release, report, serve
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -21,6 +21,8 @@ from .pipeline import Job
 from .sever import Severer
 from .turn import turn
 
+MORE = {"compare": compare, "regress": compare, "history": compare}
+"""Commands that a module of their own takes care of."""
 HOME = Path(os.environ.get("NOBODY_HOME", Path.home() / ".nobody"))
 
 
@@ -82,6 +84,8 @@ def arguments() -> argparse.Namespace:
     web.add_argument("--port", type=int, default=8765)
     do.add_parser("copies", help="list the verified copies that there are")
     do.add_parser("expire", help="remove copies whose time is over")
+    for module in dict.fromkeys(MORE.values()):
+        module.commands(do)
     do.add_parser("recover", help="remove what interrupted jobs left behind")
     return asked.parse_args()
 
@@ -113,6 +117,18 @@ def main() -> int:
 
     def answer(what: dict, words: str) -> None:
         print(json.dumps(what, indent=2) if given.json else words)
+
+    if given.do in MORE:
+        here = desk.Desk(HOME, given.jobs, given.programs, given.key, given.key.with_name(given.key.name + ".pub"), given.json, lambda client, asked, checks, **more: new_job(client, asked, checks, argparse.Namespace(**vars(given) | more)))
+        try:
+            return MORE[given.do].run(given, here)
+        except desk.Wrong as why:
+            print(why, file=sys.stderr)
+            here.json and print(json.dumps({"why": str(why)}))
+            return 2
+        except (Refused, Inconclusive) as why:
+            here.answer({"why": str(why)}, f"{'refused' if isinstance(why, Refused) else 'inconclusive'}: {why}")
+            return 1 if isinstance(why, Refused) else 3
 
     audit = people.Audit(HOME / "audit.log")
     if given.do == "audit":

@@ -52,8 +52,8 @@ def ask(service, method, path, body=None, token=None, **headers):
 
 
 def test_only_a_token_opens_it_and_one_of_them_can_only_read(service):
-    for method, path, right, _, _ in serve.ROUTES:
-        path = path.replace("{job}", "job-0123456789")
+    for route in serve.ROUTES:
+        method, right, path = route.method, route.right, route.path.replace("{job}", "job-0123456789").replace("{name}", "one")
         assert ask(service, method, path, token="wrong")[0] == 401
         assert (ask(service, method, path, token=service.read)[0] == 403) == (right not in ("read", "audit"))
     assert ask(service, "GET", "/v1/jobs", Host="nobody.example")[0] == 421
@@ -93,5 +93,5 @@ def test_a_job_that_dies_at_once_says_why(service):
 
 def test_every_route_is_described(service):
     told = json.loads(ask(service, "GET", "/v1/openapi.json", token="x")[1])
-    assert {(m.upper(), p) for p, ms in told["paths"].items() for m in ms} == {(m, p) for m, p, *_ in serve.ROUTES}
+    assert {(m.upper(), p.replace("2}", "}")) for p, ms in told["paths"].items() for m in ms} == {(r.method, r.path) for r in serve.ROUTES}
     assert [p["name"] for p in json.loads(ask(service, "GET", "/v1/policies")[1])["policies"]] == ["privacy", "privacy-cache", "privacy-two"]

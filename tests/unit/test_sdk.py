@@ -1,5 +1,6 @@
 """The SDKs against the real service, with something in place of the engine."""
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -71,14 +72,14 @@ def test_python(service):
     assert no.value.status == 401
 
 
-def test_every_route_has_a_method_in_both(service):
-    """So that a new part of the API is not forgotten."""
-    with urllib.request.urlopen(service.url + "/v1/openapi.json") as got:
-        paths = json.load(got)["paths"]
-    for text in (Path("sdk/python/nobody_client.py").read_text(), Path("sdk/typescript/nobody.ts").read_text()):
-        for path in paths:
-            last = path.rpartition("}")[2] or path.partition("{")[0].rstrip("/")
-            assert f'"{last}"' in text or f"{last}/" in text, path
+def test_every_route_has_a_method_in_both():
+    """So that a new part of the API is not forgotten: run sdk/generate.py after a change of the routes."""
+    spec = importlib.util.spec_from_file_location("generate", "sdk/generate.py")
+    spec.loader.exec_module(made := importlib.util.module_from_spec(spec))
+    names = [r.name for r in serve.ROUTES]
+    assert len(names) == len(set(names)) and made.BY_HAND <= set(names)
+    for path, text in made.files().items():
+        assert path.read_text(encoding="utf-8") == text, path
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not here")

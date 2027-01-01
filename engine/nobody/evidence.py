@@ -84,6 +84,8 @@ def build(journal: dict, *, ends_after: float, policy: dict, software: dict, art
         "memory": stages.get("check memory", {}).get("memory"),
         "disks": stages.get("check disks", {}).get("disks"),
         "detection": of("inventory", "detected", "not_looked_into"),
+        "shape": stages.get("inventory", {}).get("shape"),
+        "values": stages.get("inventory", {}).get("values"),
         "record": of("check the record", "values_found"),
         # The seal's stage fails when any of them is reached, so there is a list only when none was.
         "network": {"tried": len(tried), "reached": 0} if tried and stages["seal"]["state"] == "done" else None,
@@ -105,6 +107,8 @@ def build(journal: dict, *, ends_after: float, policy: dict, software: dict, art
         **({"why": journal["why"]} if "why" in journal else {}),
         "made_at": now,
         "expires_at": now + int(ends_after),
+        **({"source_name": journal["source"]} if journal.get("source") else {}),
+        **({"regression": journal["regression"]} if "regression" in journal else {}),
         "source": {"machine": stages.get("capture", {}).get("machine"), "point": stages.get("capture", {}).get("point")},
         "policy": policy,
         "software": software,

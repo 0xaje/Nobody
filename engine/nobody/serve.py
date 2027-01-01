@@ -20,10 +20,12 @@ import sys
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import evidence, people, policy, recover, release, report
 
+NAME = people.NAME
 JOB = re.compile(r"job-[0-9a-f]{10}")
 SHOWN = ("job", "person", "approval", "what", "source", "group", "began", "result", "why", "released", "removed", "cleared", "stages")
 
@@ -136,8 +138,6 @@ class Service:
 
     def make(self, asked: dict, key: str | None) -> tuple[int, dict]:
         """The same key is the same job, also after this service was started again."""
-        if set(asked) != {"policy"} or not isinstance(asked["policy"], str):
-            raise Problem(400, 'the body is {"policy": NAME}')
         path = self.named().get(asked["policy"])
         if not path:
             raise Problem(404, "there is no such policy")
@@ -180,46 +180,102 @@ class Service:
         self.journal(job)
         return self.now("close", job)
 
-    def now(self, *what: str) -> dict:
+    def compare(self, old: str, new: str) -> dict:
+        for job in (old, new):
+            self.judged(job)
+        return self.now("compare", old, new, fine=(0, 1))
+
+    def now(self, *what: str, fine: tuple[int, ...] = (0,)) -> dict:
         done = subprocess.run([*self.command, *what], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300, env=self.env())
         try:
             told = json.loads(done.stdout)
         except ValueError:
             raise Problem(502, "the command failed: " + (done.stderr.strip().splitlines() or ["it said nothing"])[-1][:300]) from None
-        if done.returncode:
-            raise Problem(409, told.get("why") or "it was not done")
+        if done.returncode not in fine:
+            raise Problem(400 if done.returncode == 2 else 409, told.get("why") or "it was not done")
         return told
 
 
-ROUTES: list[tuple[str, str, str, str, Callable]] = [
-    ("GET", "/v1/me", "read", "Whose token this is, and what it may do", lambda s, m, b, k: (200, s.me())),
-    ("GET", "/v1/policies", "read", "The policies in the service's folder", lambda s, m, b, k: (200, {"policies": s.rules()})),
-    ("GET", "/v1/jobs", "read", "Every job, newest first", lambda s, m, b, k: (200, {"jobs": s.list()})),
-    ("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k)),
-    ("GET", "/v1/jobs/{job}", "read", "One job with its stages, while it runs too", lambda s, m, b, k: (200, s.journal(m))),
-    ("DELETE", "/v1/jobs/{job}", "make", "Stop a running job and clear up after it", lambda s, m, b, k: (202, s.cancel(m))),
-    ("GET", "/v1/jobs/{job}/verify", "read", "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(m)[1])),
-    ("GET", "/v1/jobs/{job}/proof", "read", "The signed file", lambda s, m, b, k: (200, s.judged(m)[0].read_bytes())),
-    ("GET", "/v1/jobs/{job}/report", "read", "A page made from the signed file", lambda s, m, b, k: (200, s.page(m))),
-    ("POST", "/v1/jobs/{job}/open", "open", "Read the copy again and start a sealed machine from it", lambda s, m, b, k: (200, s.open(m))),
-    ("POST", "/v1/jobs/{job}/close", "open", "Remove the machine that an open made", lambda s, m, b, k: (200, s.close(m))),
-    ("POST", "/v1/jobs/{job}/approve", "approve", "Let the copy be opened, when its policy asks for another person's approval", lambda s, m, b, k: (200, s.approve(m))),
-    ("GET", "/v1/audit", "audit", "What was done, by whom, and whether the log is whole", lambda s, m, b, k: (200, s.audit.read())),
-    ("POST", "/v1/jobs/{job}/revoke", "revoke", "Let the copy never be opened again", lambda s, m, b, k: (200, s.revoke(m))),
+@dataclass(frozen=True)
+class Route:
+    method: str
+    path: str
+    right: str
+    what: str
+    do: Callable
+    """Given the service, the names in the path, the body and the Idempotency-Key."""
+    body: dict[str, str] = field(default_factory=dict)
+    """The names of what the body may have, each with its JSON type. One that ends with a question mark may be left out."""
+
+    @property
+    def name(self) -> str:
+        """As the SDKs call it: incidents, incident, add_incident, close_incident, remove_incident."""
+        parts = [p for p in self.path.split("/")[2:] if not p.startswith("{")]
+        one = parts[0].removesuffix("ies") + "y" if parts[0].endswith("ies") else parts[0].removesuffix("s")
+        if len(parts) > 1:
+            return f"{one}_{parts[1]}" if self.method == "GET" else f"{parts[1]}_{one}"
+        if self.method == "GET":
+            return one if self.path.endswith("}") else parts[0]
+        return {"POST": "add", "PUT": "set", "DELETE": "remove"}[self.method] + "_" + one
+
+    def met(self, path: str) -> list[str] | None:
+        found = re.fullmatch(re.escape(self.path).replace(r"\{job\}", "([^/]+)").replace(r"\{name\}", f"({NAME.pattern})"), path)
+        return None if found is None else list(found.groups())
+
+
+ROUTES: list[Route] = [
+    Route("GET", "/v1/me", "read", "Whose token this is, and what it may do", lambda s, m, b, k: (200, s.me())),
+    Route("GET", "/v1/policies", "read", "The policies in the service's folder", lambda s, m, b, k: (200, {"policies": s.rules()})),
+    Route("GET", "/v1/jobs", "read", "Every job, newest first", lambda s, m, b, k: (200, {"jobs": s.list()})),
+    Route("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k), {"policy": "string"}),
+    Route("GET", "/v1/jobs/{job}", "read", "One job with its stages, while it runs too", lambda s, m, b, k: (200, s.journal(*m))),
+    Route("DELETE", "/v1/jobs/{job}", "make", "Stop a running job and clear up after it", lambda s, m, b, k: (202, s.cancel(*m))),
+    Route("GET", "/v1/jobs/{job}/verify", "read", "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(*m)[1])),
+    Route("GET", "/v1/jobs/{job}/proof", "read", "The signed file", lambda s, m, b, k: (200, s.judged(*m)[0].read_bytes())),
+    Route("GET", "/v1/jobs/{job}/report", "read", "A page made from the signed file", lambda s, m, b, k: (200, s.page(*m))),
+    Route("POST", "/v1/jobs/{job}/open", "open", "Read the copy again and start a sealed machine from it", lambda s, m, b, k: (200, s.open(*m))),
+    Route("POST", "/v1/jobs/{job}/close", "open", "Remove the machine that an open made", lambda s, m, b, k: (200, s.close(*m))),
+    Route("POST", "/v1/jobs/{job}/approve", "approve", "Let the copy be opened, when its policy asks for another person's approval", lambda s, m, b, k: (200, s.approve(*m))),
+    Route("GET", "/v1/audit", "audit", "What was done, by whom, and whether the log is whole", lambda s, m, b, k: (200, s.audit.read())),
+    Route("POST", "/v1/jobs/{job}/revoke", "revoke", "Let the copy never be opened again", lambda s, m, b, k: (200, s.revoke(*m))),
+    Route("GET", "/v1/history", "read", "What every job found, oldest first", lambda s, m, b, k: (200, s.now("history"))),
+    Route("GET", "/v1/regressions", "read", "The last job of each source against the verified one before it", lambda s, m, b, k: (200, s.now("regress", fine=(0, 1)))),
+    Route("GET", "/v1/jobs/{job}/compare/{job}", "read", "The second job against the first: what was checked less well, and what is new", lambda s, m, b, k: (200, s.compare(*m))),
 ]
+
+
+def checked(route: Route, body: dict) -> None:
+    sorts = {"string": str, "integer": int, "boolean": bool, "strings": list}
+    known = {name.removesuffix("?"): sorts[kind] for name, kind in route.body.items()}
+    wrong = set(body) - set(known) or {n for n in route.body if not n.endswith("?") and n not in body}
+    wrong = wrong or {n for n, v in body.items() if not isinstance(v, known[n]) or (isinstance(v, bool) and known[n] is int) or (isinstance(v, list) and not all(isinstance(x, str) for x in v))}
+    if wrong:
+        raise Problem(400, "the body is wrong at: " + ", ".join(sorted(wrong)) + ". It has " + (", ".join(f"{n} ({k})" for n, k in route.body.items()) or "nothing"))
 
 
 def openapi() -> dict:
     paths: dict = {}
-    for method, path, right, what, _ in ROUTES:
-        one = {"summary": what, "security": [{"token": []}], "responses": {"200": {"description": "Done"}, "default": {"description": 'What went wrong: {"error": "..."}'}}}
+    for route in ROUTES:
+        method, path, right, what = route.method, route.path, route.right, route.what
+        one = {"operationId": route.name, "summary": what, "security": [{"token": []}], "responses": {"200": {"description": "Done"}, "default": {"description": 'What went wrong: {"error": "..."}'}}}
         one["description"] = "For the roles " + ", ".join(role for role, rights in people.ROLES.items() if right in rights)
-        if "{job}" in path:
-            one["parameters"] = [{"name": "job", "in": "path", "required": True, "schema": {"type": "string", "pattern": f"^{JOB.pattern}$"}}]
+        named = {"job": JOB.pattern, "name": NAME.pattern}
+        # OpenAPI wants a name for each, and a path can have two jobs.
+        shown, one["parameters"] = "", []
+        for part in re.split(r"(\{\w+\})", path):
+            if part.startswith("{"):
+                name = part[1:-1] + ("2" if part in shown else "")
+                one["parameters"].append({"name": name, "in": "path", "required": True, "schema": {"type": "string", "pattern": f"^{named[part[1:-1]]}$"}})
+                part = f"{{{name}}}"
+            shown += part
         if (method, path) == ("POST", "/v1/jobs"):
-            one["parameters"] = [{"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}}]
-            body = {"type": "object", "required": ["policy"], "additionalProperties": False, "properties": {"policy": {"type": "string"}}}
+            one["parameters"].append({"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}})
+        if route.body:
+            sorts = {"strings": {"type": "array", "items": {"type": "string"}}}
+            body = {"type": "object", "additionalProperties": False, "required": [n for n in route.body if not n.endswith("?")]}
+            body["properties"] = {n.removesuffix("?"): sorts.get(kind, {"type": kind}) for n, kind in route.body.items()}
             one["requestBody"] = {"required": True, "content": {"application/json": {"schema": body}}}
+        path = shown
         paths.setdefault(path, {})[method.lower()] = one
     return {
         "openapi": "3.1.0",
@@ -261,19 +317,22 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                 return self.answer(200, web.decode())
             if self.command == "GET" and path == "/v1/openapi.json":
                 return self.answer(200, openapi())
-            for method, form, right, _, do in ROUTES:
-                met = re.fullmatch(re.escape(form).replace(r"\{job\}", "([^/]+)"), path)
-                if not met or method != self.command:
+            for route in ROUTES:
+                names = route.met(path) if route.method == self.command else None
+                if names is None:
                     continue
+                method, form, right, do = route.method, route.path, route.right, route.do
                 kind, _, given = (self.headers.get("Authorization") or "").partition(" ")
                 person = service.who(given) if kind == "Bearer" else None
                 if not person:
                     raise Problem(401, "a token is needed")
-                service.asks.person, job = person, met[1] if met.groups() else ""
+                service.asks.person = person
                 if right in ("read", "audit") and person.may(right):
-                    return self.answer(*do(service, job, {}, None))
-                did = "cancel" if method == "DELETE" else form.rpartition("/")[2] if "/{job}/" in form else right
-                to, came = job if JOB.fullmatch(job) else "", "failed"
+                    return self.answer(*do(service, names, {}, None))
+                # As in "open jobs", "new incidents": what was done, and to which kind of thing when it is not a job.
+                parts = [p for p in form.split("/")[2:] if not p.startswith("{")]
+                did = {"DELETE": "cancel"}.get(method, "make") if form.startswith("/v1/jobs") and len(parts) == 1 else parts[1] if parts[0] == "jobs" else f"{parts[1] if len(parts) > 1 else 'remove' if method == 'DELETE' else 'add'} {parts[0]}"
+                to, came = names[0] if names and (JOB.fullmatch(names[0]) or "{name}" in form) else "", "failed"
                 try:
                     if not person.may(right):
                         raise Problem(403, f"the role {person.role} may not do this")
@@ -283,8 +342,9 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                         raise Problem(400, "the body is not JSON") from None
                     if not isinstance(body, dict):
                         raise Problem(400, "the body is not an object")
-                    code, said = do(service, job, body, self.headers.get("Idempotency-Key"))
-                    to, came = to or said.get("job", ""), "done"
+                    checked(route, body)
+                    code, said = do(service, names, body, self.headers.get("Idempotency-Key"))
+                    to, came = to or str(said.get("job") or said.get("name") or ""), "done"
                 except Problem as why:
                     came = f"refused: {why}"[:200]
                     raise
@@ -303,7 +363,7 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
             except Exception as why:  # noqa: BLE001
                 self.answer(500, {"error": f"{type(why).__name__} in the service"})
 
-        do_POST = do_DELETE = do_GET
+        do_POST = do_PUT = do_DELETE = do_GET
 
     return Handler
 

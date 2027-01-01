@@ -60,6 +60,10 @@ def me() -> str:
     return os.environ.get("NOBODY_PERSON") or getpass.getuser()
 
 
+def through_api() -> bool:
+    return "NOBODY_PERSON" in os.environ
+
+
 class People:
     def __init__(self, path: Path) -> None:
         self.path = path
