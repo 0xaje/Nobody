@@ -75,8 +75,8 @@ export class Nobody {
     return (await this.#json<{ jobs: Omit<Job, "stages">[] }>("GET", "/v1/jobs")).jobs;
   }
   /** Starts a job. The same key gives the same job, so it is safe to ask again. */
-  make(policy: string, key?: string): Promise<{ job: string }> {
-    return this.#json("POST", "/v1/jobs", { policy }, key);
+  make(policy: string, key?: string, more: { name?: string; capture?: string; incident?: string } = {}): Promise<{ job: string }> {
+    return this.#json("POST", "/v1/jobs", { policy, ...more }, key);
   }
   async job(job: string): Promise<Job> {
     return this.#json("GET", this.#job(job));
@@ -136,6 +136,186 @@ export class Nobody {
   /** The second job against the first: what was checked less well, and what is new. */
   async jobCompare(job: string, job2: string): Promise<Record<string, unknown>> {
     return this.#json("GET", `/v1/jobs/${this.#name(job)}/compare/${this.#name(job2)}`);
+  }
+  /** The library of verified copies, newest first. */
+  async copies(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/copies");
+  }
+  /** One copy by its job, name or source, with where it comes from and what came from it. */
+  async copy(name: string): Promise<Record<string, unknown>> {
+    return this.#json("GET", `/v1/copies/${this.#name(name)}`);
+  }
+  /** Name a copy, or give it tags to find it by. */
+  async setCopy(name: string, body: { called?: string; tags?: string[] } = {}): Promise<Record<string, unknown>> {
+    return this.#json("PUT", `/v1/copies/${this.#name(name)}`, body);
+  }
+  /** Archive a copy: it is removed, and its signed file stays. */
+  async removeCopy(name: string): Promise<Record<string, unknown>> {
+    return this.#json("DELETE", `/v1/copies/${this.#name(name)}`);
+  }
+  /** Machines kept as they were, sealed, to be cleaned. */
+  async captures(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/captures");
+  }
+  /** Keep a machine as it is now. It holds customer data, and only a job can use it. */
+  async addCapture(body: { name: string; source: string; hours?: number; incident?: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", "/v1/captures", body);
+  }
+  /** Ask virtax whether it still has it whole. */
+  async checkCapture(name: string): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/captures/${this.#name(name)}/check`);
+  }
+  /** Remove a capture. */
+  async removeCapture(name: string): Promise<Record<string, unknown>> {
+    return this.#json("DELETE", `/v1/captures/${this.#name(name)}`);
+  }
+  /** One's own workspaces and those shared with one; an operator sees all. */
+  async workspaces(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/workspaces");
+  }
+  /** A sealed machine of one's own from a verified copy, which is read again first. */
+  async addWorkspace(body: { name: string; copy: string; owner?: string; agent?: boolean; hours?: number; cpus?: number; memory?: number }): Promise<Record<string, unknown>> {
+    return this.#json("POST", "/v1/workspaces", body);
+  }
+  /** One workspace with what was done in it. */
+  async workspace(name: string): Promise<Record<string, unknown>> {
+    return this.#json("GET", `/v1/workspaces/${this.#name(name)}`);
+  }
+  /** Remove a workspace with all it saved. */
+  async removeWorkspace(name: string): Promise<Record<string, unknown>> {
+    return this.#json("DELETE", `/v1/workspaces/${this.#name(name)}`);
+  }
+  /** A line for its shell, which begins in the folder where the last one ended. */
+  async runWorkspace(name: string, body: { script: string; seconds?: number }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/run`, body);
+  }
+  /** Write a file in it. */
+  async writeWorkspace(name: string, body: { path: string; base64: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/write`, body);
+  }
+  /** Read a file from it. */
+  async readWorkspace(name: string, body: { path: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/read`, body);
+  }
+  /** Whether the app works in it, and the bug is there. */
+  async checkWorkspace(name: string): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/check`);
+  }
+  /** Put its memory away. */
+  async sleepWorkspace(name: string): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/sleep`);
+  }
+  /** Wake it as it was. */
+  async wakeWorkspace(name: string): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/wake`);
+  }
+  /** Keep it as it is now, under a label. */
+  async saveWorkspace(name: string, body: { label: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/save`, body);
+  }
+  /** As it was when it was saved. */
+  async backWorkspace(name: string, body: { label: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/back`, body);
+  }
+  /** A second one, as this one is now. */
+  async cloneWorkspace(name: string, body: { to: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/clone`, body);
+  }
+  /** Let somebody else use it. */
+  async shareWorkspace(name: string, body: { person: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/share`, body);
+  }
+  /** Not any more. */
+  async unshareWorkspace(name: string, body: { person: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/unshare`, body);
+  }
+  /** More or fewer processors and MiB of memory, up to what its source had. */
+  async sizeWorkspace(name: string, body: { cpus?: number; memory?: number } = {}): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/size`, body);
+  }
+  /** Let it reach the outside, or seal it again. Operators only, and never an agent's. */
+  async onlineWorkspace(name: string, body: { on: boolean }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/workspaces/${this.#name(name)}/online`, body);
+  }
+  /** Proposed fixes and how each did; an agent sees its own. */
+  async fixes(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/fixes");
+  }
+  /** Propose a fix: a script that changes the app in a machine. */
+  async addFix(body: { name: string; copy: string; script: string; workspace?: string; incident?: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", "/v1/fixes", body);
+  }
+  /** One fix with its script. */
+  async fix(name: string): Promise<Record<string, unknown>> {
+    return this.#json("GET", `/v1/fixes/${this.#name(name)}`);
+  }
+  /** Remove a fix. */
+  async removeFix(name: string): Promise<Record<string, unknown>> {
+    return this.#json("DELETE", `/v1/fixes/${this.#name(name)}`);
+  }
+  /** Try it, beside others, each in a fresh machine that has the bug. */
+  async tryFix(name: string, body: { others?: string[] } = {}): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/fixes/${this.#name(name)}/try`, body);
+  }
+  /** Accept a fix that was tried and works. Nothing is changed in production. */
+  async acceptFix(name: string, body: { why?: string } = {}): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/fixes/${this.#name(name)}/accept`, body);
+  }
+  /** Reject a fix. */
+  async rejectFix(name: string, body: { why?: string } = {}): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/fixes/${this.#name(name)}/reject`, body);
+  }
+  /** Every incident. */
+  async incidents(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/incidents");
+  }
+  /** Open an incident. */
+  async addIncident(body: { name: string; title: string; source?: string; policy?: string; issue?: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", "/v1/incidents", body);
+  }
+  /** One incident with its copies, fixes, files and notes. */
+  async incident(name: string): Promise<Record<string, unknown>> {
+    return this.#json("GET", `/v1/incidents/${this.#name(name)}`);
+  }
+  /** Add to its story. */
+  async noteIncident(name: string, body: { text: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/incidents/${this.#name(name)}/note`, body);
+  }
+  /** Who looks into it. */
+  async assignIncident(name: string, body: { person: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/incidents/${this.#name(name)}/assign`, body);
+  }
+  /** A clean copy that shows it. */
+  async copyIncident(name: string, body: { job: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/incidents/${this.#name(name)}/copy`, body);
+  }
+  /** open, fixed or archived. */
+  async stateIncident(name: string, body: { state: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/incidents/${this.#name(name)}/state`, body);
+  }
+  /** Try all its fixes side by side. */
+  async compareIncident(name: string): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/incidents/${this.#name(name)}/compare`);
+  }
+  /** A log or a trace. What looks personal in it is counted, and then only few may read it. */
+  async attachIncident(name: string, body: { file: string; base64: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/incidents/${this.#name(name)}/attach`, body);
+  }
+  /** One of its files. */
+  async readIncident(name: string, body: { file: string }): Promise<Record<string, unknown>> {
+    return this.#json("POST", `/v1/incidents/${this.#name(name)}/read`, body);
+  }
+  /** A zip without anything that looks personal. */
+  async exportIncident(name: string): Promise<Uint8Array> {
+    return new Uint8Array(await (await this.#ask("POST", `/v1/incidents/${this.#name(name)}/export`)).arrayBuffer());
+  }
+  /** What is used, and what may be. */
+  async resources(): Promise<Record<string, unknown>> {
+    return this.#json("GET", "/v1/resources");
+  }
+  /** Change a limit. */
+  async setLimit(name: string, body: { most: number }): Promise<Record<string, unknown>> {
+    return this.#json("PUT", `/v1/limits/${this.#name(name)}`, body);
   }
   // end
 }

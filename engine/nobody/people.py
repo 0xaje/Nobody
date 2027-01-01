@@ -24,13 +24,15 @@ from .errors import Refused
 from .release import signed
 
 ROLES: dict[str, frozenset[str]] = {
-    "auditor": frozenset({"read", "audit"}),
-    "developer": frozenset({"read", "open"}),
-    "operator": frozenset({"read", "open", "make"}),
-    "reviewer": frozenset({"read", "approve", "revoke"}),
-    "security": frozenset({"read", "audit", "revoke"}),
-    "admin": frozenset({"read", "audit", "open", "make", "approve", "revoke"}),
+    "auditor": frozenset({"me", "read", "audit"}),
+    "developer": frozenset({"me", "read", "open", "work", "incident"}),
+    "operator": frozenset({"me", "read", "open", "work", "incident", "make"}),
+    "reviewer": frozenset({"me", "read", "approve", "revoke", "incident"}),
+    "security": frozenset({"me", "read", "audit", "revoke", "incident"}),
+    "agent": frozenset({"me", "work"}),
+    "admin": frozenset({"me", "read", "audit", "open", "work", "incident", "make", "approve", "revoke", "admin"}),
 }
+"""An agent is a program that writes code: it works in workspaces of its own, and can see and do nothing else."""
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
 
 
@@ -62,6 +64,11 @@ def me() -> str:
 
 def through_api() -> bool:
     return "NOBODY_PERSON" in os.environ
+
+
+def role() -> str | None:
+    """Of the person the API acts for. None is who runs the command on the machine, and may do everything."""
+    return os.environ.get("NOBODY_ROLE", "auditor") if through_api() else None
 
 
 class People:

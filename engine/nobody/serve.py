@@ -17,13 +17,16 @@ import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import evidence, people, policy, recover, release, report
+
+from . import captures, evidence, fixes, incidents, people, policy, recover, release, report, workspaces
+from .errors import Refused
 
 NAME = people.NAME
 JOB = re.compile(r"job-[0-9a-f]{10}")
@@ -48,6 +51,7 @@ def token(path: Path) -> str:
 class Service:
     def __init__(self, *, jobs: Path, policies: Path, key: Path, programs: Path, home: Path, command: list[str] | None = None) -> None:
         self.jobs, self.policies, self.key, self.programs = jobs, policies, key, programs
+        self.home = home
         self.command = command or [sys.executable, "-m", "nobody", "--json", "--programs", str(programs), "--key", str(key), "--jobs", str(jobs)]
         self.all, self.read = token(home / "api.token"), token(home / "api-read.token")
         self.people, self.audit = people.People(home / "people.json"), people.Audit(home / "audit.log")
@@ -63,7 +67,7 @@ class Service:
 
     def env(self) -> dict[str, str]:
         """The command knows for whom it acts."""
-        return os.environ | {"NOBODY_PERSON": self.asks.person.name}
+        return os.environ | {"NOBODY_PERSON": self.asks.person.name, "NOBODY_ROLE": self.asks.person.role}
 
     def me(self) -> dict:
         person = self.asks.person
@@ -148,7 +152,8 @@ class Service:
             if now := self.busy():
                 raise Problem(409, f"{now} is running: one at a time")
             self.jobs.mkdir(parents=True, exist_ok=True)
-            self.start("--id", job, "make", "--policy", str(path), name=job)
+            more = [f"--{name}={asked[name]}" for name in ("name", "capture", "incident") if name in asked]
+            self.start("--id", job, "make", "--policy", str(path), *more, name=job)
         return 202, {"job": job}
 
     def cancel(self, job: str) -> dict:
@@ -185,8 +190,59 @@ class Service:
             self.judged(job)
         return self.now("compare", old, new, fine=(0, 1))
 
-    def now(self, *what: str, fine: tuple[int, ...] = (0,)) -> dict:
-        done = subprocess.run([*self.command, *what], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=300, env=self.env())
+    @staticmethod
+    def more(asked: dict, *names: str) -> list[str]:
+        return [f"--{name}={asked[name]}" for name in names if name in asked]
+
+    @staticmethod
+    def path(asked: dict) -> str:
+        if not asked["path"].startswith("/"):
+            raise Problem(400, "a whole path is needed, such as /app/main.py")
+        return asked["path"]
+
+    def label(self, copy: str, asked: dict) -> dict:
+        told = {"job": copy}
+        if "tags" in asked:
+            told = self.now("copy", "tag", copy, *asked["tags"])
+        return self.now("copy", "name", copy, asked["called"]) if "called" in asked else told
+
+    def own(self, every: Callable[[Path, str, str | None], list[dict]]) -> list[dict]:
+        return every(self.home, self.asks.person.name, self.asks.person.role)
+
+    def workspace(self, name: str) -> dict:
+        one = next((w for w in self.own(workspaces.shown) if w["name"] == name), None)
+        if not one:
+            raise Problem(404, "there is no such workspace")
+        return one | {"log": workspaces.log(self.home, name)[-500:]}
+
+    def fixes(self) -> list[dict]:
+        return fixes.shown(self.home, self.asks.person.name if self.asks.person.role == "agent" else None)
+
+    def incident(self, name: str) -> dict:
+        try:
+            return incidents.story(self.home, incidents.records(self.home).get(name))
+        except Refused as why:
+            raise Problem(404, str(why)) from None
+
+    def pack(self, name: str) -> bytes:
+        with tempfile.TemporaryDirectory() as folder:
+            self.now("incident", "export", name, f"--out={folder}/it.zip")
+            return Path(folder, "it.zip").read_bytes()
+
+    def policy_path(self, asked: dict) -> list[str]:
+        """The policy by its name here, as an option for the command."""
+        if "policy" not in asked:
+            return []
+        if not (path := self.named().get(asked["policy"])):
+            raise Problem(404, "there is no such policy")
+        return [f"--policy={path}"]
+
+    def now(self, *what: str, fine: tuple[int, ...] = (0,), given: str = "") -> dict:
+        """One command to its end. What a person wrote goes in GIVEN or behind a `--name=`, so that it is never an option."""
+        try:
+            done = subprocess.run([*self.command, *what], capture_output=True, text=True, check=False, input=given, timeout=900, env=self.env())
+        except subprocess.TimeoutExpired:
+            raise Problem(504, "it took more than a quarter of an hour and was stopped") from None
         try:
             told = json.loads(done.stdout)
         except ValueError:
@@ -206,12 +262,18 @@ class Route:
     """Given the service, the names in the path, the body and the Idempotency-Key."""
     body: dict[str, str] = field(default_factory=dict)
     """The names of what the body may have, each with its JSON type. One that ends with a question mark may be left out."""
+    raw: bool = False
+    """Whether it answers a file instead of JSON."""
 
     @property
     def name(self) -> str:
         """As the SDKs call it: incidents, incident, add_incident, close_incident, remove_incident."""
         parts = [p for p in self.path.split("/")[2:] if not p.startswith("{")]
-        one = parts[0].removesuffix("ies") + "y" if parts[0].endswith("ies") else parts[0].removesuffix("s")
+        one = parts[0]
+        for many, single in (("ies", "y"), ("xes", "x"), ("s", "")):
+            if one.endswith(many):
+                one = one.removesuffix(many) + single
+                break
         if len(parts) > 1:
             return f"{one}_{parts[1]}" if self.method == "GET" else f"{parts[1]}_{one}"
         if self.method == "GET":
@@ -224,10 +286,10 @@ class Route:
 
 
 ROUTES: list[Route] = [
-    Route("GET", "/v1/me", "read", "Whose token this is, and what it may do", lambda s, m, b, k: (200, s.me())),
+    Route("GET", "/v1/me", "me", "Whose token this is, and what it may do", lambda s, m, b, k: (200, s.me())),
     Route("GET", "/v1/policies", "read", "The policies in the service's folder", lambda s, m, b, k: (200, {"policies": s.rules()})),
     Route("GET", "/v1/jobs", "read", "Every job, newest first", lambda s, m, b, k: (200, {"jobs": s.list()})),
-    Route("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k), {"policy": "string"}),
+    Route("POST", "/v1/jobs", "make", "Start a job from a policy. With an Idempotency-Key header, asking again gives the same job", lambda s, m, b, k: s.make(b, k), {"policy": "string", "name?": "name", "capture?": "name", "incident?": "name"}),
     Route("GET", "/v1/jobs/{job}", "read", "One job with its stages, while it runs too", lambda s, m, b, k: (200, s.journal(*m))),
     Route("DELETE", "/v1/jobs/{job}", "make", "Stop a running job and clear up after it", lambda s, m, b, k: (202, s.cancel(*m))),
     Route("GET", "/v1/jobs/{job}/verify", "read", "What nobody-proof says of the job's signed file", lambda s, m, b, k: (200, s.judged(*m)[1])),
@@ -241,14 +303,63 @@ ROUTES: list[Route] = [
     Route("GET", "/v1/history", "read", "What every job found, oldest first", lambda s, m, b, k: (200, s.now("history"))),
     Route("GET", "/v1/regressions", "read", "The last job of each source against the verified one before it", lambda s, m, b, k: (200, s.now("regress", fine=(0, 1)))),
     Route("GET", "/v1/jobs/{job}/compare/{job}", "read", "The second job against the first: what was checked less well, and what is new", lambda s, m, b, k: (200, s.compare(*m))),
+    Route("GET", "/v1/copies", "read", "The library of verified copies, newest first", lambda s, m, b, k: (200, s.now("copy", "list"))),
+    Route("GET", "/v1/copies/{name}", "read", "One copy by its job, name or source, with where it comes from and what came from it", lambda s, m, b, k: (200, s.now("copy", "show", *m))),
+    Route("PUT", "/v1/copies/{name}", "make", "Name a copy, or give it tags to find it by", lambda s, m, b, k: (200, s.label(m[0], b)), {"called?": "name", "tags?": "names"}),
+    Route("DELETE", "/v1/copies/{name}", "make", "Archive a copy: it is removed, and its signed file stays", lambda s, m, b, k: (200, s.now("copy", "archive", *m))),
+    Route("GET", "/v1/captures", "read", "Machines kept as they were, sealed, to be cleaned", lambda s, m, b, k: (200, {"captures": captures.records(s.home).all()})),
+    Route("POST", "/v1/captures", "make", "Keep a machine as it is now. It holds customer data, and only a job can use it", lambda s, m, b, k: (201, s.now("capture", "new", b["name"], b["source"], f"--hours={b.get('hours', 24)}", *s.more(b, "incident"))), {"name": "name", "source": "name", "hours?": "integer", "incident?": "name"}),
+    Route("POST", "/v1/captures/{name}/check", "make", "Ask virtax whether it still has it whole", lambda s, m, b, k: (200, s.now("capture", "check", *m))),
+    Route("DELETE", "/v1/captures/{name}", "make", "Remove a capture", lambda s, m, b, k: (200, s.now("capture", "remove", *m))),
+    Route("GET", "/v1/workspaces", "work", "One's own workspaces and those shared with one; an operator sees all", lambda s, m, b, k: (200, {"workspaces": s.own(workspaces.shown)})),
+    Route("POST", "/v1/workspaces", "work", "A sealed machine of one's own from a verified copy, which is read again first", lambda s, m, b, k: (201, s.now("workspace", "new", b["name"], f"--from={b['copy']}", *([f"--for={b['owner']}"] if "owner" in b else []), *s.more(b, "hours", "cpus", "memory"), *(["--agent"] if b.get("agent") else []))), {"name": "name", "copy": "name", "owner?": "name", "agent?": "boolean", "hours?": "integer", "cpus?": "integer", "memory?": "integer"}),
+    Route("GET", "/v1/workspaces/{name}", "work", "One workspace with what was done in it", lambda s, m, b, k: (200, s.workspace(*m))),
+    Route("DELETE", "/v1/workspaces/{name}", "work", "Remove a workspace with all it saved", lambda s, m, b, k: (200, s.now("workspace", "remove", *m))),
+    Route("POST", "/v1/workspaces/{name}/run", "work", "A line for its shell, which begins in the folder where the last one ended", lambda s, m, b, k: (200, s.now("workspace", "run", *m, "--script=-", *s.more(b, "seconds"), given=b["script"])), {"script": "string", "seconds?": "integer"}),
+    Route("POST", "/v1/workspaces/{name}/write", "work", "Write a file in it", lambda s, m, b, k: (200, s.now("workspace", "put", *m, s.path(b), given=b["base64"])), {"path": "string", "base64": "string"}),
+    Route("POST", "/v1/workspaces/{name}/read", "work", "Read a file from it", lambda s, m, b, k: (200, s.now("workspace", "get", *m, s.path(b))), {"path": "string"}),
+    Route("POST", "/v1/workspaces/{name}/check", "work", "Whether the app works in it, and the bug is there", lambda s, m, b, k: (200, s.now("workspace", "check", *m))),
+    Route("POST", "/v1/workspaces/{name}/sleep", "work", "Put its memory away", lambda s, m, b, k: (200, s.now("workspace", "sleep", *m))),
+    Route("POST", "/v1/workspaces/{name}/wake", "work", "Wake it as it was", lambda s, m, b, k: (200, s.now("workspace", "wake", *m))),
+    Route("POST", "/v1/workspaces/{name}/save", "work", "Keep it as it is now, under a label", lambda s, m, b, k: (200, s.now("workspace", "save", *m, b["label"])), {"label": "name"}),
+    Route("POST", "/v1/workspaces/{name}/back", "work", "As it was when it was saved", lambda s, m, b, k: (200, s.now("workspace", "back", *m, b["label"])), {"label": "name"}),
+    Route("POST", "/v1/workspaces/{name}/clone", "work", "A second one, as this one is now", lambda s, m, b, k: (201, s.now("workspace", "clone", *m, b["to"])), {"to": "name"}),
+    Route("POST", "/v1/workspaces/{name}/share", "work", "Let somebody else use it", lambda s, m, b, k: (200, s.now("workspace", "share", *m, b["person"])), {"person": "name"}),
+    Route("POST", "/v1/workspaces/{name}/unshare", "work", "Not any more", lambda s, m, b, k: (200, s.now("workspace", "unshare", *m, b["person"])), {"person": "name"}),
+    Route("POST", "/v1/workspaces/{name}/size", "work", "More or fewer processors and MiB of memory, up to what its source had", lambda s, m, b, k: (200, s.now("workspace", "size", *m, *s.more(b, "cpus", "memory"))), {"cpus?": "integer", "memory?": "integer"}),
+    Route("POST", "/v1/workspaces/{name}/online", "open", "Let it reach the outside, or seal it again. Operators only, and never an agent's", lambda s, m, b, k: (200, s.now("workspace", "online", *m, "on" if b["on"] else "off")), {"on": "boolean"}),
+    Route("GET", "/v1/fixes", "work", "Proposed fixes and how each did; an agent sees its own", lambda s, m, b, k: (200, {"fixes": s.fixes()})),
+    Route("POST", "/v1/fixes", "work", "Propose a fix: a script that changes the app in a machine", lambda s, m, b, k: (201, s.now("fix", "add", b["name"], *s.more(b, "copy", "workspace", "incident"), given=b["script"])), {"name": "name", "copy": "name", "script": "string", "workspace?": "name", "incident?": "name"}),
+    Route("GET", "/v1/fixes/{name}", "work", "One fix with its script", lambda s, m, b, k: (200, s.now("fix", "show", *m))),
+    Route("DELETE", "/v1/fixes/{name}", "work", "Remove a fix", lambda s, m, b, k: (200, s.now("fix", "remove", *m))),
+    Route("POST", "/v1/fixes/{name}/try", "work", "Try it, beside others, each in a fresh machine that has the bug", lambda s, m, b, k: (200, s.now("fix", "try", *m, *b.get("others", []), fine=(0, 1))), {"others?": "names"}),
+    Route("POST", "/v1/fixes/{name}/accept", "approve", "Accept a fix that was tried and works. Nothing is changed in production", lambda s, m, b, k: (200, s.now("fix", "accept", *m, *s.more(b, "why"))), {"why?": "string"}),
+    Route("POST", "/v1/fixes/{name}/reject", "approve", "Reject a fix", lambda s, m, b, k: (200, s.now("fix", "reject", *m, *s.more(b, "why"))), {"why?": "string"}),
+    Route("GET", "/v1/incidents", "incident", "Every incident", lambda s, m, b, k: (200, {"incidents": incidents.records(s.home).all()})),
+    Route("POST", "/v1/incidents", "incident", "Open an incident", lambda s, m, b, k: (201, s.now("incident", "new", b["name"], *s.more(b, "title", "source", "issue"), *s.policy_path(b))), {"name": "name", "title": "string", "source?": "name", "policy?": "name", "issue?": "string"}),
+    Route("GET", "/v1/incidents/{name}", "incident", "One incident with its copies, fixes, files and notes", lambda s, m, b, k: (200, s.incident(*m))),
+    Route("POST", "/v1/incidents/{name}/note", "incident", "Add to its story", lambda s, m, b, k: (200, s.now("incident", "note", *m, "-", given=b["text"])), {"text": "string"}),
+    Route("POST", "/v1/incidents/{name}/assign", "incident", "Who looks into it", lambda s, m, b, k: (200, s.now("incident", "assign", *m, b["person"])), {"person": "name"}),
+    Route("POST", "/v1/incidents/{name}/copy", "incident", "A clean copy that shows it", lambda s, m, b, k: (200, s.now("incident", "copy", *m, b["job"])), {"job": "name"}),
+    Route("POST", "/v1/incidents/{name}/state", "incident", "open, fixed or archived", lambda s, m, b, k: (200, s.now("incident", "state", *m, b["state"])), {"state": "name"}),
+    Route("POST", "/v1/incidents/{name}/compare", "incident", "Try all its fixes side by side", lambda s, m, b, k: (200, s.now("incident", "compare", *m, fine=(0, 1)))),
+    Route("POST", "/v1/incidents/{name}/attach", "incident", "A log or a trace. What looks personal in it is counted, and then only few may read it", lambda s, m, b, k: (200, s.now("incident", "attach", *m, b["file"], "--base64", given=b["base64"])), {"file": "name", "base64": "string"}),
+    Route("POST", "/v1/incidents/{name}/read", "incident", "One of its files", lambda s, m, b, k: (200, s.now("incident", "read", *m, b["file"])), {"file": "name"}),
+    Route("POST", "/v1/incidents/{name}/export", "incident", "A zip without anything that looks personal", lambda s, m, b, k: (200, s.pack(*m)), raw=True),
+    Route("GET", "/v1/resources", "read", "What is used, and what may be", lambda s, m, b, k: (200, s.now("resources", "show"))),
+    Route("PUT", "/v1/limits/{name}", "admin", "Change a limit", lambda s, m, b, k: (200, s.now("resources", "limit", m[0], str(b["most"]))), {"most": "integer"}),
 ]
 
 
 def checked(route: Route, body: dict) -> None:
-    sorts = {"string": str, "integer": int, "boolean": bool, "strings": list}
+    sorts = {"string": str, "name": str, "integer": int, "boolean": bool, "names": list}
     known = {name.removesuffix("?"): sorts[kind] for name, kind in route.body.items()}
     wrong = set(body) - set(known) or {n for n in route.body if not n.endswith("?") and n not in body}
-    wrong = wrong or {n for n, v in body.items() if not isinstance(v, known[n]) or (isinstance(v, bool) and known[n] is int) or (isinstance(v, list) and not all(isinstance(x, str) for x in v))}
+    wrong = wrong or {n for n, v in body.items() if not isinstance(v, known[n]) or (isinstance(v, bool) and known[n] is int)}
+    # A name can be an argument of the command, so it may not begin like an option.
+    named = {n.removesuffix("?") for n, kind in route.body.items() if kind in ("name", "names")} & set(body) - wrong
+    wrong = wrong or {n for n in named if not all(isinstance(x, str) and NAME.fullmatch(x) for x in ([body[n]] if isinstance(body[n], str) else body[n]))}
+    wrong = wrong or {n for n, v in body.items() if isinstance(v, int) and not isinstance(v, bool) and v < 0}
     if wrong:
         raise Problem(400, "the body is wrong at: " + ", ".join(sorted(wrong)) + ". It has " + (", ".join(f"{n} ({k})" for n, k in route.body.items()) or "nothing"))
 
@@ -271,7 +382,8 @@ def openapi() -> dict:
         if (method, path) == ("POST", "/v1/jobs"):
             one["parameters"].append({"name": "Idempotency-Key", "in": "header", "schema": {"type": "string"}})
         if route.body:
-            sorts = {"strings": {"type": "array", "items": {"type": "string"}}}
+            word = {"type": "string", "pattern": f"^{NAME.pattern}$"}
+            sorts = {"name": word, "names": {"type": "array", "items": word}, "integer": {"type": "integer", "minimum": 0}}
             body = {"type": "object", "additionalProperties": False, "required": [n for n in route.body if not n.endswith("?")]}
             body["properties"] = {n.removesuffix("?"): sorts.get(kind, {"type": kind}) for n, kind in route.body.items()}
             one["requestBody"] = {"required": True, "content": {"application/json": {"schema": body}}}
@@ -306,7 +418,7 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
         def act(self) -> None:
             path = self.path.partition("?")[0]
             length = self.headers.get("Content-Length") or "0"
-            raw = self.rfile.read(int(length)) if length.isdigit() and int(length) <= 65536 else None
+            raw = self.rfile.read(int(length)) if length.isdigit() and int(length) <= (48 << 20 if path.endswith(("/write", "/attach")) else 1 << 20) else None
             if raw is None:
                 self.close_connection = True
                 raise Problem(413, "the body is too long")
@@ -327,7 +439,7 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                 if not person:
                     raise Problem(401, "a token is needed")
                 service.asks.person = person
-                if right in ("read", "audit") and person.may(right):
+                if method == "GET" and person.may(right):
                     return self.answer(*do(service, names, {}, None))
                 # As in "open jobs", "new incidents": what was done, and to which kind of thing when it is not a job.
                 parts = [p for p in form.split("/")[2:] if not p.startswith("{")]
@@ -344,7 +456,7 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
                         raise Problem(400, "the body is not an object")
                     checked(route, body)
                     code, said = do(service, names, body, self.headers.get("Idempotency-Key"))
-                    to, came = to or str(said.get("job") or said.get("name") or ""), "done"
+                    to, came = to or (str(said.get("job") or said.get("name") or "") if isinstance(said, dict) else ""), "done"
                 except Problem as why:
                     came = f"refused: {why}"[:200]
                     raise

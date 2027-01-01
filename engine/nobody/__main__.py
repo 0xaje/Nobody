@@ -13,7 +13,7 @@ from pathlib import Path
 
 import virtax
 
-from . import compare, desk, evidence, group, hooks, library, people, policy, recover, release, report, serve
+from . import captures, compare, copies, desk, evidence, fixes, group, hooks, incidents, library, people, policy, recover, release, report, resources, serve, workspaces
 from .check import Checker
 from .cluster import Cluster
 from .errors import Inconclusive, Refused
@@ -21,7 +21,7 @@ from .pipeline import Job
 from .sever import Severer
 from .turn import turn
 
-MORE = {"compare": compare, "regress": compare, "history": compare}
+MORE = {"compare": compare, "regress": compare, "history": compare, "workspace": workspaces, "fix": fixes, "incident": incidents, "capture": captures, "copy": copies, "resources": resources}
 """Commands that a module of their own takes care of."""
 HOME = Path(os.environ.get("NOBODY_HOME", Path.home() / ".nobody"))
 
@@ -41,6 +41,9 @@ def arguments() -> argparse.Namespace:
     make.add_argument("--bug", type=Path, help="the script that says present or absent; the policy's unless given")
     make.add_argument("--leave", action="store_true", help="keep the job's machines, to look at a failure")
     make.add_argument("--replace", action="store_true", help="when the new copy is released, remove older ones of the same source and bug")
+    make.add_argument("--name", help="what the copy is called in the library")
+    make.add_argument("--capture", help="start from a capture that was kept, instead of the machine as it is now")
+    make.add_argument("--incident", help="the incident that the copy is for")
     several = do.add_parser("together", help="copy connected machines at one moment, with the same invented people in each; all are released or none")
     several.add_argument("policies", type=Path, nargs="+", help="a policy for each machine")
     proof = do.add_parser("proof", help="judge a proof by itself").add_subparsers(dest="proof", required=True).add_parser("verify")
@@ -107,6 +110,21 @@ def new_job(client: virtax.Client, asked: policy.Policy, checks: Path, given: ar
     )
 
 
+def about_make(job: Job, client: virtax.Client, given: argparse.Namespace) -> None:
+    """What is asked of a job beside its policy, looked at before anything is made."""
+    resources.limits(HOME).disk(HOME)
+    if given.name and (not people.NAME.fullmatch(given.name) or given.name.startswith("job-")):
+        raise Refused("a copy's name has letters, digits and . _ -, and does not look like a job's")
+    if given.incident:
+        incidents.records(HOME).get(given.incident)
+    if given.capture:
+        one = captures.records(HOME).get(given.capture)
+        if job.cluster.find(job.policy.source).id != one["machine"]:
+            raise Refused(f"the capture {given.capture} is not of {job.policy.source}")
+        job.kept = captures.whole(client, one)
+    job.about |= {"name": given.name, "capture": given.capture, "incident": given.incident}
+
+
 def main() -> int:
     given = arguments()
     if given.id and not serve.JOB.fullmatch(given.id):
@@ -118,8 +136,8 @@ def main() -> int:
     def answer(what: dict, words: str) -> None:
         print(json.dumps(what, indent=2) if given.json else words)
 
+    here = desk.Desk(HOME, given.jobs, given.programs, given.key, given.key.with_name(given.key.name + ".pub"), given.json, lambda client, asked, checks, **more: new_job(client, asked, checks, argparse.Namespace(**vars(given) | more)))
     if given.do in MORE:
-        here = desk.Desk(HOME, given.jobs, given.programs, given.key, given.key.with_name(given.key.name + ".pub"), given.json, lambda client, asked, checks, **more: new_job(client, asked, checks, argparse.Namespace(**vars(given) | more)))
         try:
             return MORE[given.do].run(given, here)
         except desk.Wrong as why:
@@ -251,7 +269,8 @@ def main() -> int:
             over = library.expired(given.jobs)
             for copy in over:
                 library.remove(Cluster(client), given.jobs, copy, "expired")
-            answer({"removed": [c.job for c in over]}, "\n".join(f"removed: {c.job}" for c in over) or "none has expired")
+            gone = {"removed": [c.job for c in over], "workspaces": workspaces.over(here, client), "captures": captures.over(here, client)}
+            answer(gone, "\n".join(f"removed: {one}" for some in gone.values() for one in some) or "none has expired")
             return 0
 
         if given.do == "open":
@@ -290,6 +309,13 @@ def main() -> int:
 
         asked = policy.load(given.policy, given.source, getattr(given, "bug", None))
         job = new_job(client, asked, given.policy.parent, given)
+        job.about = {"policy_file": str(given.policy.resolve()), "bug_file": str(given.bug.resolve()) if getattr(given, "bug", None) else None}
+        if given.do == "make":
+            try:
+                about_make(job, client, given)
+            except Refused as why:
+                answer({"why": str(why), "released": False}, f"refused: {why}")
+                return 1
         if given.do == "detect":
             job.begin("detect")
             try:
@@ -310,6 +336,10 @@ def main() -> int:
         else:
             for left in job.settle([job.artifact["point"]] if ended["released"] else []):
                 print(f"left behind: {left}", file=sys.stderr)
+        if given.capture:
+            captures.used(HOME, given.capture, ended["job"])
+        if given.incident and ended["released"]:
+            incidents.records(HOME).change(given.incident, lambda r: r["copies"].append(ended["job"]))
         # Only now, with a new copy that passed: until then the last good one stays.
         older = library.replaced_by(given.jobs, ended["job"]) if given.replace and ended["released"] else []
         for copy in older:

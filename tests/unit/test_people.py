@@ -104,7 +104,7 @@ def test_each_role_can_do_its_own_and_no_more_and_it_is_logged(tmp_path):
             for role, rights in people.ROLES.items():
                 got = code(method, path.replace("{job}", "job-0123456789"), role)
                 assert (got == 403) == (right not in rights), (method, path, role)
-                asked += right not in ("read", "audit") or got == 403
+                asked += method != "GET" or got == 403
         told = service.audit.read()
         assert told["whole"] and len(told["entries"]) == asked
         assert {"person": "developer", "did": "approve", "to": "job-0123456789", "came": "refused: the role developer may not do this"}.items() <= next(e for e in told["entries"] if e["person"] == "developer" and e["did"] == "approve").items()

@@ -55,7 +55,7 @@ def test_only_a_token_opens_it_and_one_of_them_can_only_read(service):
     for route in serve.ROUTES:
         method, right, path = route.method, route.right, route.path.replace("{job}", "job-0123456789").replace("{name}", "one")
         assert ask(service, method, path, token="wrong")[0] == 401
-        assert (ask(service, method, path, token=service.read)[0] == 403) == (right not in ("read", "audit"))
+        assert (ask(service, method, path, token=service.read)[0] == 403) == (right not in ("read", "audit", "me"))
     assert ask(service, "GET", "/v1/jobs", Host="nobody.example")[0] == 421
     assert ask(service, "GET", "/v1/jobs/..%2f..%2fetc")[0] == 404
     assert (service.jobs.parent / "home" / "api.token").stat().st_mode & 0o77 == 0

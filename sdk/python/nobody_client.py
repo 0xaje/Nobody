@@ -85,9 +85,10 @@ class Nobody:
     def jobs(self) -> list[dict]:
         return json.loads(self._ask("GET", "/v1/jobs"))["jobs"]
 
-    def make(self, policy: str, *, key: str | None = None) -> dict:
+    def make(self, policy: str, *, key: str | None = None, name: str | None = None, capture: str | None = None, incident: str | None = None) -> dict:
         """Starts a job. The same KEY gives the same job, so it is safe to ask again."""
-        return json.loads(self._ask("POST", "/v1/jobs", {"policy": policy}, key))
+        more = {"name": name, "capture": capture, "incident": incident}
+        return json.loads(self._ask("POST", "/v1/jobs", {"policy": policy} | {k: v for k, v in more.items() if v is not None}, key))
 
     def job(self, job: str) -> dict:
         return json.loads(self._ask("GET", self._job(job)))
@@ -149,4 +150,184 @@ class Nobody:
     def job_compare(self, job: str, job2: str) -> dict:
         """The second job against the first: what was checked less well, and what is new."""
         return self.call("GET", f"/v1/jobs/{self._name(job)}/compare/{self._name(job2)}")
+
+    def copies(self) -> dict:
+        """The library of verified copies, newest first."""
+        return self.call("GET", "/v1/copies")
+
+    def copy(self, name: str) -> dict:
+        """One copy by its job, name or source, with where it comes from and what came from it."""
+        return self.call("GET", f"/v1/copies/{self._name(name)}")
+
+    def set_copy(self, name: str, *, called: str | None = None, tags: list[str] | None = None) -> dict:
+        """Name a copy, or give it tags to find it by."""
+        return self.call("PUT", f"/v1/copies/{self._name(name)}", {"called": called, "tags": tags})
+
+    def remove_copy(self, name: str) -> dict:
+        """Archive a copy: it is removed, and its signed file stays."""
+        return self.call("DELETE", f"/v1/copies/{self._name(name)}")
+
+    def captures(self) -> dict:
+        """Machines kept as they were, sealed, to be cleaned."""
+        return self.call("GET", "/v1/captures")
+
+    def add_capture(self, *, name: str, source: str, hours: int | None = None, incident: str | None = None) -> dict:
+        """Keep a machine as it is now. It holds customer data, and only a job can use it."""
+        return self.call("POST", "/v1/captures", {"name": name, "source": source, "hours": hours, "incident": incident})
+
+    def check_capture(self, name: str) -> dict:
+        """Ask virtax whether it still has it whole."""
+        return self.call("POST", f"/v1/captures/{self._name(name)}/check")
+
+    def remove_capture(self, name: str) -> dict:
+        """Remove a capture."""
+        return self.call("DELETE", f"/v1/captures/{self._name(name)}")
+
+    def workspaces(self) -> dict:
+        """One's own workspaces and those shared with one; an operator sees all."""
+        return self.call("GET", "/v1/workspaces")
+
+    def add_workspace(self, *, name: str, copy: str, owner: str | None = None, agent: bool | None = None, hours: int | None = None, cpus: int | None = None, memory: int | None = None) -> dict:
+        """A sealed machine of one's own from a verified copy, which is read again first."""
+        return self.call("POST", "/v1/workspaces", {"name": name, "copy": copy, "owner": owner, "agent": agent, "hours": hours, "cpus": cpus, "memory": memory})
+
+    def workspace(self, name: str) -> dict:
+        """One workspace with what was done in it."""
+        return self.call("GET", f"/v1/workspaces/{self._name(name)}")
+
+    def remove_workspace(self, name: str) -> dict:
+        """Remove a workspace with all it saved."""
+        return self.call("DELETE", f"/v1/workspaces/{self._name(name)}")
+
+    def run_workspace(self, name: str, *, script: str, seconds: int | None = None) -> dict:
+        """A line for its shell, which begins in the folder where the last one ended."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/run", {"script": script, "seconds": seconds})
+
+    def write_workspace(self, name: str, *, path: str, base64: str) -> dict:
+        """Write a file in it."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/write", {"path": path, "base64": base64})
+
+    def read_workspace(self, name: str, *, path: str) -> dict:
+        """Read a file from it."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/read", {"path": path})
+
+    def check_workspace(self, name: str) -> dict:
+        """Whether the app works in it, and the bug is there."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/check")
+
+    def sleep_workspace(self, name: str) -> dict:
+        """Put its memory away."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/sleep")
+
+    def wake_workspace(self, name: str) -> dict:
+        """Wake it as it was."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/wake")
+
+    def save_workspace(self, name: str, *, label: str) -> dict:
+        """Keep it as it is now, under a label."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/save", {"label": label})
+
+    def back_workspace(self, name: str, *, label: str) -> dict:
+        """As it was when it was saved."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/back", {"label": label})
+
+    def clone_workspace(self, name: str, *, to: str) -> dict:
+        """A second one, as this one is now."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/clone", {"to": to})
+
+    def share_workspace(self, name: str, *, person: str) -> dict:
+        """Let somebody else use it."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/share", {"person": person})
+
+    def unshare_workspace(self, name: str, *, person: str) -> dict:
+        """Not any more."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/unshare", {"person": person})
+
+    def size_workspace(self, name: str, *, cpus: int | None = None, memory: int | None = None) -> dict:
+        """More or fewer processors and MiB of memory, up to what its source had."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/size", {"cpus": cpus, "memory": memory})
+
+    def online_workspace(self, name: str, *, on: bool) -> dict:
+        """Let it reach the outside, or seal it again. Operators only, and never an agent's."""
+        return self.call("POST", f"/v1/workspaces/{self._name(name)}/online", {"on": on})
+
+    def fixes(self) -> dict:
+        """Proposed fixes and how each did; an agent sees its own."""
+        return self.call("GET", "/v1/fixes")
+
+    def add_fix(self, *, name: str, copy: str, script: str, workspace: str | None = None, incident: str | None = None) -> dict:
+        """Propose a fix: a script that changes the app in a machine."""
+        return self.call("POST", "/v1/fixes", {"name": name, "copy": copy, "script": script, "workspace": workspace, "incident": incident})
+
+    def fix(self, name: str) -> dict:
+        """One fix with its script."""
+        return self.call("GET", f"/v1/fixes/{self._name(name)}")
+
+    def remove_fix(self, name: str) -> dict:
+        """Remove a fix."""
+        return self.call("DELETE", f"/v1/fixes/{self._name(name)}")
+
+    def try_fix(self, name: str, *, others: list[str] | None = None) -> dict:
+        """Try it, beside others, each in a fresh machine that has the bug."""
+        return self.call("POST", f"/v1/fixes/{self._name(name)}/try", {"others": others})
+
+    def accept_fix(self, name: str, *, why: str | None = None) -> dict:
+        """Accept a fix that was tried and works. Nothing is changed in production."""
+        return self.call("POST", f"/v1/fixes/{self._name(name)}/accept", {"why": why})
+
+    def reject_fix(self, name: str, *, why: str | None = None) -> dict:
+        """Reject a fix."""
+        return self.call("POST", f"/v1/fixes/{self._name(name)}/reject", {"why": why})
+
+    def incidents(self) -> dict:
+        """Every incident."""
+        return self.call("GET", "/v1/incidents")
+
+    def add_incident(self, *, name: str, title: str, source: str | None = None, policy: str | None = None, issue: str | None = None) -> dict:
+        """Open an incident."""
+        return self.call("POST", "/v1/incidents", {"name": name, "title": title, "source": source, "policy": policy, "issue": issue})
+
+    def incident(self, name: str) -> dict:
+        """One incident with its copies, fixes, files and notes."""
+        return self.call("GET", f"/v1/incidents/{self._name(name)}")
+
+    def note_incident(self, name: str, *, text: str) -> dict:
+        """Add to its story."""
+        return self.call("POST", f"/v1/incidents/{self._name(name)}/note", {"text": text})
+
+    def assign_incident(self, name: str, *, person: str) -> dict:
+        """Who looks into it."""
+        return self.call("POST", f"/v1/incidents/{self._name(name)}/assign", {"person": person})
+
+    def copy_incident(self, name: str, *, job: str) -> dict:
+        """A clean copy that shows it."""
+        return self.call("POST", f"/v1/incidents/{self._name(name)}/copy", {"job": job})
+
+    def state_incident(self, name: str, *, state: str) -> dict:
+        """open, fixed or archived."""
+        return self.call("POST", f"/v1/incidents/{self._name(name)}/state", {"state": state})
+
+    def compare_incident(self, name: str) -> dict:
+        """Try all its fixes side by side."""
+        return self.call("POST", f"/v1/incidents/{self._name(name)}/compare")
+
+    def attach_incident(self, name: str, *, file: str, base64: str) -> dict:
+        """A log or a trace. What looks personal in it is counted, and then only few may read it."""
+        return self.call("POST", f"/v1/incidents/{self._name(name)}/attach", {"file": file, "base64": base64})
+
+    def read_incident(self, name: str, *, file: str) -> dict:
+        """One of its files."""
+        return self.call("POST", f"/v1/incidents/{self._name(name)}/read", {"file": file})
+
+    def export_incident(self, name: str) -> bytes:
+        """A zip without anything that looks personal."""
+        return self._ask("POST", f"/v1/incidents/{self._name(name)}/export")
+
+    def resources(self) -> dict:
+        """What is used, and what may be."""
+        return self.call("GET", "/v1/resources")
+
+    def set_limit(self, name: str, *, most: int) -> dict:
+        """Change a limit."""
+        return self.call("PUT", f"/v1/limits/{self._name(name)}", {"most": most})
     # end

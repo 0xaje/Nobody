@@ -23,6 +23,8 @@ class Copy:
     point: str
     made_at: int
     expires_at: int
+    name: str | None = None
+    """Given by a person. Several versions of a copy can have the same one, and it then means the newest."""
 
 
 def copies(folder: Path) -> list[Copy]:
@@ -36,7 +38,7 @@ def copies(folder: Path) -> list[Copy]:
             continue
         proof = signed(path.with_suffix(".proof"))
         bug = proof["policy"].get("bug_check", "")
-        out.append(Copy(told["job"], told["source"], bug, proof["artifact"]["point"], proof["made_at"], proof["expires_at"]))
+        out.append(Copy(told["job"], told["source"], bug, proof["artifact"]["point"], proof["made_at"], proof["expires_at"], told.get("name")))
     return sorted(out, key=lambda c: (c.made_at, c.job))
 
 

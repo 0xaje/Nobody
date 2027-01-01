@@ -61,6 +61,10 @@ class Job:
     """The real values, to make sure that the evidence holds none."""
     group: dict | None = None
     """When it is one of several connected machines: their names, and how many."""
+    about: dict = field(default_factory=dict)
+    """For the journal only: the copy's name, where its policy is, the capture it was made from."""
+    kept: virtax.Point | None = None
+    """A capture that was made before, to start from instead of a new one. It is not this job's to remove."""
 
     @property
     def proof(self) -> Path:
@@ -174,7 +178,7 @@ class Job:
             "released": False,
             "cleared": False,
             "stages": [],
-        }
+        } | self.about
         self.write()
 
     def settle(self, keeps: list[str], result: str | None = None) -> list[str]:
@@ -277,8 +281,11 @@ class Job:
     def capture(self, told: dict) -> None:
         began = time.monotonic()
         told["machine"] = self.source.id
-        self.point = self.cluster.capture(self.source.id, f"{self.id}-source")
-        self.points.append(self.point.id)
+        if self.kept:
+            self.point, told["kept_before"] = self.kept, True
+        else:
+            self.point = self.cluster.capture(self.source.id, f"{self.id}-source")
+            self.points.append(self.point.id)
         told["point"] = self.point.id
         told["capture_seconds"] = round(time.monotonic() - began, 2)
 
@@ -554,14 +561,16 @@ class Job:
         left, client = [], self.cluster.client
         for things, remove in (
             (self.machines, self.cluster.remove),
-            (self.points if not keep else self.points[:1], client.point.remove),
+            ([p for p in self.points if not (keep and self.artifact and p == self.artifact["point"])], client.point.remove),
             (self.disks, client.disk.remove),
             (self.networks, client.network.remove),
         ):
             for thing in list(reversed(things)):
                 try:
                     sever.let_go(lambda one=thing: remove(one))
-                    things.remove(thing)
+                    for known in (things, self.points):
+                        if thing in known:
+                            known.remove(thing)
                 except virtax.VirtaxError as why:
                     left.append(f"{thing}: {type(why).__name__}")
         return left
