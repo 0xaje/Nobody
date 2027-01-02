@@ -19,6 +19,7 @@ Every bug found while building Nobody, in Nobody or elsewhere. None of these rep
 | [013](013-full-storage-waits-for-ever.md) | A job stood still when virtax's storage was full | Nobody | solved | |
 | [014](014-not-the-same-person-again.md) | With `repeat: true`, a customer's invented email was another one in the next copy | Nobody | solved | |
 | [015](015-sdks-read-a-pdf-as-json.md) | Both SDKs read a PDF as JSON | Nobody | solved | |
+| [016](016-own-check-shown-that-nobody-asked-for.md) | The verification page said "Yes" to two own checks that nobody had asked for | Nobody | solved | |
 
 No bug in virtax has been confirmed. One thing was seen and could not be repeated: on 30 December, clocks of forked machines
 stood still on a host whose own clock was `kvm-clock`. On 31 December, with virtax 0.1.29, 4 of 4 forks' clocks ran there.

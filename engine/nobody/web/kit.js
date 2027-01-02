@@ -57,6 +57,15 @@ export async function save(method, path, name, body) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+/** The policy's own scripts, from a signed file's {source: {name: {passed}}, copy: {...}}. One that is missing on a side did not pass there. */
+export function ownChecks(told) {
+  const source = told?.source || {}, copy = told?.copy || {};
+  return [...new Set([...Object.keys(source), ...Object.keys(copy)])].sort().map(name => {
+    const sides = [["the source", source[name]], ["the copy", copy[name]]].map(([where, x]) => [where, x?.passed === true]);
+    return { name, good: sides.every(x => x[1]), how: sides.map(([where, good]) => `${good ? "passed" : "did not pass"} in ${where}`).join(", ") };
+  });
+}
+
 /** Does WORK once at a time. The button is not disabled while it waits, as that would take the focus from who uses the keyboard. */
 async function once(b, work) {
   if (b.getAttribute("aria-busy")) return;

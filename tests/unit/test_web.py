@@ -1,6 +1,9 @@
 """The pages say only what is true: every command on them is one, every policy can be read, and every request exists."""
 
+import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -57,3 +60,20 @@ def test_nothing_is_read_as_html_and_nothing_comes_from_elsewhere():
 def test_a_button_keeps_the_focus_while_it_works():
     """A disabled one loses it, and who uses the keyboard begins again at the top."""
     assert not re.search(r"\bb\.disabled = true", "".join(TEXT.values()))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not here")
+def test_an_own_check_is_shown_as_it_ended(tmp_path):
+    shutil.copy(WEB / "kit.js", tmp_path / "kit.mjs")
+    told = [
+        {"source": {}, "copy": {}},
+        {"source": {"a.sh": {"passed": True}, "b.sh": {"passed": True}}, "copy": {"a.sh": {"passed": True}}},
+        {"source": None, "copy": None},
+    ]
+    code = f"""globalThis.sessionStorage = globalThis.localStorage = {{ getItem: () => null }}; globalThis.location = {{ hash: "" }};
+        const {{ ownChecks }} = await import("./kit.mjs"); console.log(JSON.stringify({json.dumps(told)}.map(ownChecks)));"""
+    done = subprocess.run(["node", "--input-type=module", "-e", code], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    none, two, missing = json.loads(done.stdout)
+    assert none == missing == []
+    assert [(x["name"], x["good"]) for x in two] == [("a.sh", True), ("b.sh", False)]

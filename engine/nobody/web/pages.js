@@ -1,5 +1,5 @@
 // The pages. Each is given what follows its name in the address, and answers what to show. Everything on them comes from the API.
-import { act, ask, at, bar, door, empty, facts, form, get, go, h, left, live as there, long, may, maybe, mono, num, save, say, send, state, stateOf, sums, table, top, waits, when } from "./kit.js";
+import { act, ask, at, bar, door, empty, facts, form, get, go, h, left, live as there, long, may, maybe, mono, num, ownChecks, save, say, send, state, stateOf, sums, table, top, waits, when } from "./kit.js";
 import { coarse, fine, holders, inspector, key, still } from "./map.js";
 
 const job = j => go(at("live", j), mono(j));
@@ -236,7 +236,7 @@ export const verify = about("verify", "Verification centre", "What was checked, 
     row("The source refuses the copy’s credentials", !c.credentials || c.credentials.accepted_by_source === undefined, c.credentials && `${num(c.credentials.refused_by_source)} refused`),
     row("The copy does not depend on production’s layers", c.separation ? c.separation.source_layers === 0 : null, c.separation ? `${num(c.separation.source_layers)} layers of the source` : "not asked for"),
     row("The source is as it was", c.source?.unchanged, c.source && `compared: ${list(c.source.compared)}`),
-    ...Object.entries(c.own_checks || {}).map(([k, v]) => row(`Your own check: ${k}`, true, typeof v === "string" ? v : JSON.stringify(v))),
+    ...ownChecks(c.own_checks).map(x => row(`Your own check: ${x.name}`, x.good, x.how)),
   ] : [];
   return [
     h("p", null, said.genuine ? state(said.release ? "Genuine, and it allows a release" : "Genuine, and it allows no release now", said.release ? "good" : "wait") : state("Not genuine", "bad")), said.why?.length ? h("div", { class: "error" }, h("p", null, said.why.join("; "))) : null,
