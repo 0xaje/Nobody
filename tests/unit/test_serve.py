@@ -94,4 +94,4 @@ def test_a_job_that_dies_at_once_says_why(service):
 def test_every_route_is_described(service):
     told = json.loads(ask(service, "GET", "/v1/openapi.json", token="x")[1])
     assert {(m.upper(), p.replace("2}", "}")) for p, ms in told["paths"].items() for m in ms} == {(r.method, r.path) for r in serve.ROUTES}
-    assert [p["name"] for p in json.loads(ask(service, "GET", "/v1/policies")[1])["policies"]] == ["privacy", "privacy-cache", "privacy-two"]
+    assert [p["name"] for p in json.loads(ask(service, "GET", "/v1/policies")[1])["policies"]] == ["privacy", "privacy-cache", "privacy-cache-two", "privacy-two"]
