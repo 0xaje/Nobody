@@ -1,4 +1,4 @@
-"""What state a machine is in, as far as it can be told without a value: how many rows each table has, which ports it listens
+"""What state a machine is in, as far as it can be told without a value: how many rows each table has, how much waits in the queues, which ports it listens
 on, which programs run, and which files there are. Compared before and after cleaning, and before and after a fix."""
 
 from __future__ import annotations
@@ -8,6 +8,7 @@ import json
 from collections import Counter
 
 from .adapters import open_database
+from .adapters.redis import Redis
 from .cluster import Guest
 from .policy import Policy
 
@@ -23,6 +24,7 @@ def take(guest: Guest, policy: Policy) -> dict:
     files = guest.must("listing files", ["bash", "-c", FILES, "-", *policy.watch]).decode().splitlines() if policy.watch else []
     return {
         "tables": open_database(guest, policy).counts(),
+        "queues": Redis(guest, policy.cache).queues() if policy.cache else {},
         "ports": sorted(ports),
         "programs": dict(Counter(p.removesuffix(" (deleted)") for p in programs.split("\n") if p and not p.endswith("/nobody-clean"))),
         # Mode, owner and size under the name, which has spaces at times.
@@ -38,8 +40,8 @@ def changes(before: dict, after: dict, may: tuple[str, ...] = ()) -> list[dict]:
         if name not in may:
             out.append({"how": how, "what": f"{kind} {name}", "before": was, "after": now})
 
-    for kind, each in (("tables", "table"), ("programs", "program")):
-        was, now = before[kind], after[kind]
+    for kind, each in (("tables", "table"), ("queues", "Redis"), ("programs", "program")):
+        was, now = before.get(kind, {}), after.get(kind, {})
         for name in sorted({*was, *now}):
             a, b = was.get(name), now.get(name)
             if a != b:
@@ -56,7 +58,7 @@ def changes(before: dict, after: dict, may: tuple[str, ...] = ()) -> list[dict]:
 def brief(state: dict) -> dict:
     """For the evidence: a file's name can be a customer's, so files are a count and a digest."""
     listing = "\n".join(f"{k} {v}" for k, v in sorted(state["files"].items()))
-    out = {k: state[k] for k in ("tables", "ports", "programs")} | {"files": len(state["files"]), "files_digest": hashlib.sha256(listing.encode()).hexdigest()}
+    out = {k: state.get(k, {}) for k in ("tables", "queues", "ports", "programs")} | {"files": len(state["files"]), "files_digest": hashlib.sha256(listing.encode()).hexdigest()}
     # One number for all of it: two copies with the same one are in the same state, as far as is looked.
     return out | {"fingerprint": hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()}
 

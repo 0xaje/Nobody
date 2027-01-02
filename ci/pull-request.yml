@@ -1,0 +1,28 @@
+# An environment for each pull request: a sealed machine from a verified copy of production, which keeps the real bug. It is made
+# when the pull request opens, tested again with each change, and removed when it closes. Put it in .github/workflows/ of your project.
+name: pull request against production
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+permissions:
+  contents: read
+concurrency:
+  group: nobody-pr-${{ github.event.number }}
+jobs:
+  environment:
+    # Never for a fork: its test would run on your runner.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, nobody]
+    steps:
+      - uses: actions/checkout@v4
+      - if: github.event.action != 'closed'
+        uses: 0xaje/Nobody@main
+        with:
+          policy: privacy.yaml
+          test: ./try-the-fix.sh
+          environment: pr-${{ github.event.number }}
+          # Where the policy has `approval: true`, somebody other than who made the copy has this long to approve it.
+          wait: "30"
+      - if: github.event.action == 'closed'
+        uses: 0xaje/Nobody@main
+        with: {remove: "pr-${{ github.event.number }}"}

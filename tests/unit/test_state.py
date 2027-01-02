@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 
 import pytest
@@ -54,3 +55,20 @@ def test_records_have_plain_names_and_one_writer(tmp_path):
     kept.remove("one")
     with pytest.raises(Refused, match="no thing"):
         kept.get("one")
+
+
+def test_what_waits_in_queues_is_compared(monkeypatch):
+    monkeypatch.setattr(state, "open_database", lambda *_: type("D", (), {"counts": lambda self: {}})())
+    asked = policy.load(policy.Path("examples/shop/privacy-cache.yaml"))
+    waiting = {"lists": 2, "list_entries": 40, "streams": 1, "stream_entries": 9, "stream_groups": 1, "stream_pending": 3}
+
+    class Cached(Machine):
+        def must(self, what, command, input=b"", **more):
+            return json.dumps(waiting).encode() if "queues" in command else super().must(what, command, input, **more)
+
+    before = state.take(Cached(""), asked)
+    assert before["queues"]["list entries"] == 40
+    waiting.update(list_entries=39, stream_pending=4)
+    after = state.take(Cached(""), asked)
+    assert [(c["how"], c["what"]) for c in state.changes(before, after)] == [("lost", "Redis list entries"), ("gained", "Redis stream pending")]
+    assert state.brief(before)["fingerprint"] != state.brief(after)["fingerprint"]

@@ -83,12 +83,12 @@ export async function environments(_, live) {
   ];
 }
 export async function environment([name], live) {
-  const [e, { policies }] = await Promise.all([get(`/environments/${at(name)}`), get("/policies")]), last = e.seen.at(-1);
+  const [e, { policies }, jobs] = await Promise.all([get(`/environments/${at(name)}`), get("/policies"), made()]), last = e.seen.at(-1);
   return [
     top(e.name, `${e.stage}, the machine ${e.source}`, may("make") && act("Ask the machine now", async () => { await send("POST", `/environments/${at(name)}/look`); live.again(); }, { main: true }), may("make") && act("Forget it", async () => { await send("DELETE", `/environments/${at(name)}`); location.hash = "#/environments"; }, { risk: true, sure: "Forget this environment? The machine itself is not touched." })),
     facts([["The app says", e.health ? (e.health.health === "failed" ? state("Its check failed", "bad") : e.health.health || e.health.why) : "not asked yet"], ["Asked", e.health && when(e.health.at)], ["Project", e.project], ["Owner", e.owner], ["Notes", e.notes]]),
     last && [h("h2", null, "As it was last seen"), facts([["Processors", num(last.cpus)], ["Memory", `${num(last.memory)} MiB`], ["Disks", list(last.disks)], ["Networks", list(last.networks)], ["Holds data in", list(last.stores)], ["Not supported", last.not_supported?.length ? h("span", { class: "bad" }, `${list(last.not_supported)}: a copy of it cannot be cleaned yet`) : null], ["Programs", mono(list(last.programs))]])],
-    h("h2", null, "Copies made from it"), jobTable([...e.jobs].reverse()),
+    h("h2", null, "Copies made from it"), jobTable(jobs.filter(j => j.source === e.source)),
     h("h2", null, "Kept as it was"), captureTable(e.captures, live),
     h("h2", null, "How it changed"), table([["When", s => when(s.at)], ["Processors", s => num(s.cpus), "n"], ["Memory", s => `${num(s.memory)} MiB`, "n"], ["Data in", s => list(s.stores)], ["Configuration", s => mono(s.configuration.slice(0, 16))]], [...e.seen].reverse(), "It was not looked at yet."),
     may("make") && [h("h2", null, "Change what is known of it"), form(envFields(policies, e), "Save", async t => { await send("PUT", `/environments/${at(name)}`, t); say("Saved."); live.again(); })],
@@ -499,6 +499,8 @@ export async function account() {
     h("h2", null, "This browser"), theme(),
   ];
 }
+/** Until the page is loaded again: somebody has just joined, and their token is shown. */
+let fresh = false;
 export async function signIn(_, live) {
   const enter = async token => { door.token = token; try { door.me = await get("/me"); } catch (e) { door.token = ""; throw e.status === 401 ? new Error("That token opens nothing here. It may be over, or taken away.") : e; } sessionStorage.setItem("token", token); location.hash = may("read") ? "#/overview" : "#/workspaces"; };
   const out = h("div");
@@ -506,11 +508,10 @@ export async function signIn(_, live) {
     top("Sign in", "To this service, on the machine where it runs."),
     door.sso && [h("p", null, h("a", { class: "button main", href: "/sign-in" }, "Sign in with your organisation")), h("h2", null, "Or with a token")],
     form([{ name: "token", label: "Token", kind: "secret", need: true, wide: true, help: "For who runs the service: in the file api.token in ~/.nobody" }], "Sign in", async t => { await enter(t.token); }),
-    h("h2", null, "You were invited"), form([{ name: "code", label: "The code you were given", need: true, wide: true }], "Join", async t => { const r = await send("POST", "/v1/join", { code: t.code }); await enter(r.token); say(`Welcome, ${r.name}.`); sessionStorage.setItem("fresh", "1"); location.hash = "#/joined"; }), out,
+    h("h2", null, "You were invited"), form([{ name: "code", label: "The code you were given", need: true, wide: true }], "Join", async t => { const r = await send("POST", "/v1/join", { code: t.code }); await enter(r.token); fresh = true; location.hash = "#/joined"; }), out,
   ];
 }
 export async function joined() {
-  const fresh = sessionStorage.getItem("fresh"); sessionStorage.removeItem("fresh");
   return [top(`Welcome, ${door.me.name}`, `You are here as ${door.me.role}: ${ROLES[door.me.role]}.`), fresh && shownOnce(door.token, "service"), fresh && h("p", null, "Keep it in your password manager: it is how you sign in next time, and it is not stored here."), go(may("read") ? "overview" : "workspaces", "Go on", "button main")];
 }
 /** What is done and what is next, from what is really there. */

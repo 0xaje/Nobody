@@ -14,7 +14,7 @@ from .pipeline import Job
 def run(jobs: list[Job]) -> list[dict]:
     name = "+".join(sorted(job.policy.source for job in jobs))
     for job in jobs:
-        job.group = {"machines": name, "of": len(jobs)}
+        job.group = {"machines": name, "of": len(jobs), "by": jobs[0].id}
         job.begin("make")
     ended = [job.attempt(lambda job=job: None) for job in jobs]
     ended = _all(jobs, ended, lambda: _take(jobs))

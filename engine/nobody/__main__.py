@@ -6,6 +6,7 @@ itself was wrong."""
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import sys
@@ -58,7 +59,7 @@ def arguments() -> argparse.Namespace:
     shown.add_argument("--trust", type=Path)
     shown.add_argument("--out", type=Path, required=True)
     give = do.add_parser("open", help="start a sealed machine from a verified copy, if it is still what was checked")
-    give.add_argument("file", type=Path)
+    give.add_argument("files", type=Path, nargs="+", metavar="file", help="all the files of a group that was made together, to start them on one sealed network")
     give.add_argument("--trust", type=Path)
     revoke = do.add_parser("revoke", help="let a job's copy never be opened again")
     revoke.add_argument("job")
@@ -315,21 +316,31 @@ def main() -> int:
             return 0
 
         if given.do == "open":
-            said = people.held(evidence.verify(judge, given.file, trust, revoked), given.file, given.jobs)
+            said = [people.held(evidence.verify(judge, file, trust, revoked), file, given.jobs) for file in given.files]
             # A job only for its way of making a sealed helper, and of removing it.
             helper = new_job(client, None, Path(), given)
             helper.begin("open")
             keeps: list[str] = []
             try:
-                guest = release.give(helper.cluster, helper.checker, helper.severer, lambda: helper.helper("release"), given.file, said, helper.id)
-                keeps.append(f"{helper.id}-open")
+                several = len(given.files) > 1
+                if several and all(s["genuine"] for s in said):
+                    release.one_group(given.files)
+                network = helper.cluster.network(f"{helper.id}-open") if several else None
+                inspector = functools.cache(lambda: helper.helper("release"))
+                try:
+                    guests = [release.give(helper.cluster, helper.checker, helper.severer, inspector, file, one, helper.id, network, n) for n, (file, one) in enumerate(zip(given.files, said), 1)]
+                except BaseException:
+                    # Those of the group that had already started go too: all of them are given out or none is.
+                    recover.remove(helper.cluster, helper.id)
+                    raise
+                keeps += [f"{helper.id}-open", *(f"{helper.id}-open-{n + 1}" for n in range(len(guests) if several else 0))]
             except (Refused, Inconclusive) as why:
                 answer({"opened": None, "why": str(why)}, f"not opened: {why}")
                 return 1 if isinstance(why, Refused) else 3
             finally:
                 for left in helper.settle(keeps, "opened" if keeps else "refused"):
                     print(f"left behind: {left}", file=sys.stderr)
-            answer({"opened": guest.machine, "job": helper.id}, guest.machine)
+            answer({"opened": guests[0].machine, "machines": [g.machine for g in guests], "job": helper.id}, "\n".join(g.machine for g in guests))
             return 0
 
         if given.do == "together":

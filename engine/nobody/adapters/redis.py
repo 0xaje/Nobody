@@ -46,6 +46,11 @@ class Redis:
     def rename(self, pairs: bytes) -> dict:
         return json.loads(self.guest.sealed("renaming in Redis", [CLEANER, "redis", "rename", *self.where], pairs, seconds=120))
 
+    def queues(self) -> dict[str, int]:
+        """How much waits in lists and streams, as the queues of most job runners do. Names are not told: they can be a customer's."""
+        told = json.loads(self.guest.must("counting what waits in Redis", [CLEANER, "redis", "queues", *self.where], seconds=120))
+        return {name.replace("_", " "): n for name, n in told.items()}
+
     def whole(self) -> dict:
         told = json.loads(self.guest.must("looking everything up in Redis", [CLEANER, "redis", "whole", *self.where], seconds=120))
         if not told["keys"]:

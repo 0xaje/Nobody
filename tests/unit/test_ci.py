@@ -14,7 +14,9 @@ import json, pathlib, sys
 here = pathlib.Path(sys.argv[0]).parent
 args = sys.argv[sys.argv.index("--json") + 1:]
 with open(here / "asked", "a") as file: file.write(" ".join(args[:2]) + "\\n")
-code, said = json.loads((here / "says.json").read_text()).get(args[0], [0, {}])
+says = json.loads((here / "says.json").read_text())
+code, said = says.get(" ".join(args[:2]), says.get(args[0], [0, {}]))
+if said.get("then"): (here / "says.json").write_text(json.dumps(says | said.pop("then")))
 print(json.dumps(said)); sys.exit(code)
 """
 
@@ -101,3 +103,43 @@ def test_the_action_is_what_the_runner_can_read():
 def test_without_the_command_nothing_was_tested(ci):
     code, _, out = ci(OLD, "exit 0", "--nobody", "/there/is/no/nobody", asks=False)
     assert code == 3 and "nothing was tested" in out and (ci.folder / "output").read_text() == "result=untested\n"
+
+
+MADE = {"workspace list": [0, {"workspaces": []}], "workspace new": [0, {"name": "pr-7", "machine": "mch_7"}]}
+
+
+def test_an_environment_stays_and_is_used_again(ci):
+    code, asked, out = ci(OLD | MADE, "exit 1", "--environment", "pr-7")
+    assert code == 1 and (ci.folder / "tested").read_text() == "mch_7\n" and "workspace new" in asked and "stays" in out
+    assert not any(a in ("workspace remove", "close job-9") for a in asked)
+    there = {"workspace list": [0, {"workspaces": [{"name": "pr-7", "over": False, "asleep": True, "copy": "old", "machine": "mch_8"}]}]}
+    code, asked, _ = ci(OLD | there, "exit 0", "--environment", "pr-7")
+    assert code == 0 and (ci.folder / "tested").read_text() == "mch_8\n" and "workspace wake" in asked and "workspace new" not in asked
+    code, asked, _ = ci(OLD | MADE | there, "exit 0", "--environment", "pr-7", "--fresh")
+    assert code == 0 and [a for a in asked if a.startswith(("workspace", "make"))][1:] == ["workspace remove", "make --policy", "workspace new"]
+
+
+def test_an_environment_is_removed_when_it_is_there_and_it_is_said_when_that_fails(ci):
+    there = {"workspace list": [0, {"workspaces": [{"name": "pr-7"}]}]}
+    for says, code, removed in ((there, 0, True), (MADE, 0, False), (there | {"workspace remove": [1, {}]}, 1, True), ({"workspace list": [1, {}]}, 1, False)):
+        got, asked, _ = ci(says, "exit 0", "--remove", "pr-7")
+        assert got == code and ("workspace remove" in asked) == removed and not (ci.folder / "tested").exists()
+
+
+def test_it_waits_for_an_approval_as_long_as_it_was_told(ci):
+    waits = {"open": [3, {"opened": None, "why": "nobody has approved it yet, and its policy asks for that"}]}
+    began = time.monotonic()
+    code, asked, out = ci(OLD | waits, "exit 0", "--wait", "0.02")
+    assert code == 3 and out.count("waiting for somebody") == 1 and asked.count("open " + str(ci.folder / "old.proof")) == 2 and time.monotonic() - began < 20
+    code, _, out = ci(OLD | waits)
+    assert code == 3 and "waiting" not in out and "approved" in out and not (ci.folder / "tested").exists()
+    later = {"open": [3, waits["open"][1] | {"then": {"open": [0, {"opened": "mch_1", "job": "job-9"}]}}]}
+    code, asked, _ = ci(OLD | later, "exit 0", "--wait", "0.02")
+    assert code == 0 and asked[-1] == "close job-9"
+
+
+def test_the_example_for_pull_requests_uses_what_the_action_takes():
+    yaml = pytest.importorskip("yaml")
+    inputs = set(yaml.safe_load(Path("action.yml").read_text())["inputs"])
+    for one in yaml.safe_load(Path("ci/pull-request.yml").read_text())["jobs"]["environment"]["steps"]:
+        assert set(one.get("with", {})) <= inputs

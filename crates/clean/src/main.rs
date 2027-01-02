@@ -6,6 +6,7 @@
 //!   nobody-clean redis read PORT SECRET     everything Redis holds, in base64: only for a machine that is thrown away
 //!   nobody-clean redis rename PORT SECRET < SEALED   gives names in Redis that hold a value their new ones; SECRET is the
 //!                                 file with Redis's password, or -
+//!   nobody-clean redis queues PORT SECRET            how much waits in its lists and streams
 //!   nobody-clean redis whole PORT SECRET             looks up everything in Redis by name, and has its files written anew
 //!   nobody-clean sqlite ask FILE < SQL              asks a SQLite database, beside the app that has it open
 //!   nobody-clean sqlite old FILE  what its log, its free pages and unused parts of pages hold: only for a machine that is
@@ -72,7 +73,7 @@ fn main() -> ExitCode {
         Some("sqlite") => sqlite::run(&args[1..]),
         Some("places") => places::all(),
         Some("reach") => reach(&args[1..]),
-        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|whole PORT SECRET | sqlite ask|old FILE | innodb FOLDER | scraps PID FOLDER | places | reach HOST:PORT...".into()),
+        _ => Err("usage: nobody-clean swap < SEALED | scrub | wipe MODULE MAP [replace < SEALED] | rewrite FROM TO | redis read|rename|queues|whole PORT SECRET | sqlite ask|old FILE | innodb FOLDER | scraps PID FOLDER | places | reach HOST:PORT...".into()),
     };
     match done {
         Ok(said) => {
@@ -244,7 +245,7 @@ fn hold() -> Result<Held, String> {
 }
 
 fn in_redis(args: &[String]) -> Result<String, String> {
-    let [what, port, secret] = args else { return Err("redis needs read, rename or whole, a port and a file or -".into()) };
+    let [what, port, secret] = args else { return Err("redis needs read, rename, queues or whole, a port and a file or -".into()) };
     let said = match what.as_str() {
         "read" => {
             use base64::Engine;
@@ -263,6 +264,7 @@ fn in_redis(args: &[String]) -> Result<String, String> {
             swaps.wipe();
             serde_json::to_value(told?)
         }
+        "queues" => serde_json::to_value(redis::queues(&mut redis::Redis::open(port, secret)?)?),
         "whole" => {
             let mut open = redis::Redis::open(port, secret)?;
             let (told, log) = (redis::whole(&mut open)?, redis::files(&mut open)?);
@@ -271,7 +273,7 @@ fn in_redis(args: &[String]) -> Result<String, String> {
                 told
             })
         }
-        _ => return Err("redis can read, rename and whole".into()),
+        _ => return Err("redis can read, rename, queues and whole".into()),
     };
     Ok(said.map_err(|e| e.to_string())?.to_string())
 }

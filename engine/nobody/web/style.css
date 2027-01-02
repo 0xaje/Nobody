@@ -79,3 +79,4 @@ canvas{display:block;width:100%;cursor:crosshair;border-radius:4px}
   #menu{display:block;background:var(--graphite);color:var(--cloud);border-color:#48555d}nav{width:100%;display:none}nav.open{display:block}main{padding:24px 18px 44px}footer{padding:16px 18px}dl.facts{grid-template-columns:1fr;gap:0}dl.facts dd{margin:0 0 10px}#body{min-height:0}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media print{#side,footer,#said,button{display:none}#shell{display:block}}
+form + details,form + .empty,form + table{margin-top:22px}button:disabled{cursor:progress}

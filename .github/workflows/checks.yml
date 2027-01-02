@@ -1,0 +1,36 @@
+# What can be checked without virtax: the tests, known holes in what we use, and a list of all that goes into the programs.
+name: checks
+on:
+  push: {branches: [main]}
+  pull_request:
+  schedule: [{cron: "17 5 * * 1"}]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv venv && venv/bin/pip install -q . pytest pytest-xdist ruff pip-audit cyclonedx-bom
+      - run: venv/bin/ruff check --select F engine ci sdk tests
+      - run: venv/bin/python -m pytest -q -n 4 tests/unit
+      - {name: Known holes, run: venv/bin/pip-audit --skip-editable}
+      - {name: What it is made of, run: venv/bin/cyclonedx-py environment venv -o python.cdx.json}
+      - uses: actions/upload-artifact@v4
+        with: {name: python-parts, path: python.cdx.json}
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq redis-server sqlite3 && sudo systemctl stop redis-server
+      - {run: cargo test -q --locked --workspace, env: {NOBODY_NEEDS_REDIS: "1"}}
+      - run: cargo install -q --locked cargo-audit cargo-cyclonedx
+      - {name: Known holes, run: cargo audit}
+      - {name: What they are made of, run: cargo cyclonedx -q --format json}
+      - uses: actions/upload-artifact@v4
+        with: {name: rust-parts, path: "crates/*/*.cdx.json"}

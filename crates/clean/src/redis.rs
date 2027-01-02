@@ -295,6 +295,46 @@ pub fn whole(redis: &mut Redis) -> Result<Whole, String> {
     Ok(told)
 }
 
+/// What waits in Redis as a queue does: in its lists, and in its streams with their readers. Counts alone, as a name can be a
+/// customer's.
+#[derive(Serialize, Default, Debug, PartialEq)]
+pub struct Queues {
+    pub lists: i64,
+    pub list_entries: i64,
+    pub streams: i64,
+    pub stream_entries: i64,
+    pub stream_groups: i64,
+    pub stream_pending: i64,
+}
+
+pub fn queues(redis: &mut Redis) -> Result<Queues, String> {
+    let mut told = Queues::default();
+    for database in redis.databases()? {
+        redis.ask(&[b"SELECT", database.as_bytes()])?;
+        for key in redis.all(b"SCAN", None)?.into_iter().collect::<HashSet<_>>() {
+            match &redis.ask(&[b"TYPE", &key])?.text()?[..] {
+                b"list" => {
+                    told.lists += 1;
+                    told.list_entries += redis.ask(&[b"LLEN", &key])?.number()?;
+                }
+                b"stream" => {
+                    told.streams += 1;
+                    told.stream_entries += redis.ask(&[b"XLEN", &key])?.number()?;
+                    for group in redis.ask(&[b"XINFO", b"GROUPS", &key])?.list()? {
+                        let said = group.list()?;
+                        let at = said.iter().position(|r| *r == Reply::Text(b"pending".to_vec())).ok_or("Redis told nothing of what is pending")?;
+                        let Some(Reply::Number(pending)) = said.get(at + 1) else { return Err("Redis answered in another form".into()) };
+                        told.stream_groups += 1;
+                        told.stream_pending += pending;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(told)
+}
+
 /// Has Redis write its files anew: those that were changed in place have sums that do not fit any more.
 pub fn files(redis: &mut Redis) -> Result<bool, String> {
     let log = redis.setting("appendonly")? == b"yes";
@@ -405,6 +445,24 @@ mod tests {
         assert_eq!((whole.keys, whole.members, whole.ending), (6, 6, 1));
         assert!(files(redis).unwrap());
         assert_eq!(rename(redis, &swaps()).unwrap().keys_renamed, 0);
+    }
+
+    #[test]
+    fn what_waits_in_lists_and_streams_is_counted() {
+        let Some(server) = server(17394) else { return };
+        let redis = &mut open(&server, 17394);
+        assert_eq!(queues(redis).unwrap(), Queues::default());
+        redis.ask(&[b"RPUSH", b"mails", REAL, b"b", b"c"]).unwrap();
+        redis.ask(&[b"SELECT", b"2"]).unwrap();
+        redis.ask(&[b"RPUSH", &with("for:", REAL), b"x"]).unwrap();
+        for _ in 0..4 {
+            redis.ask(&[b"XADD", b"orders", b"*", b"who", REAL]).unwrap();
+        }
+        redis.ask(&[b"XGROUP", b"CREATE", b"orders", b"workers", b"0"]).unwrap();
+        redis.ask(&[b"XGROUP", b"CREATE", b"orders", b"audit", b"$"]).unwrap();
+        redis.ask(&[b"XREADGROUP", b"GROUP", b"workers", b"w1", b"COUNT", b"3", b"STREAMS", b"orders", b">"]).unwrap();
+        let told = queues(redis).unwrap();
+        assert_eq!(told, Queues { lists: 2, list_entries: 4, streams: 1, stream_entries: 4, stream_groups: 2, stream_pending: 3 });
     }
 
     #[test]

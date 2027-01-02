@@ -1,12 +1,13 @@
 import dataclasses
 import hashlib
+import json
 import secrets
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from nobody import inventory, policy
+from nobody import inventory, policy, release
 from nobody.errors import Refused
 
 ONE = policy.parse(Path("examples/shop/privacy.yaml").read_text(encoding="utf-8"))
@@ -43,3 +44,15 @@ def test_what_does_not_fit_together_is_refused():
         inventory.decide([machine(ONE, ["a@shop.example", "b@shop.example"], []), machine(TWO, ["a@shop.example", "b@shop.example"], [], order=lambda v: sorted(v, reverse=True))])
     with pytest.raises(Refused, match="none has it"):
         inventory.decide([machine(TWO, ["a@shop.example"], [])])
+
+
+def test_only_all_the_copies_that_were_made_together_are_one_group(tmp_path):
+    def proof(name, machine, **group):
+        (path := tmp_path / name).write_text(json.dumps({"policy": {"group": group or None}, "source": {"machine": machine}}) + "\nsignature\n")
+        return path
+
+    one, two = (proof(n, n, machines="a+b", of=2, by="job-1") for n in "ab")
+    release.one_group([one, two])
+    for bad in ([one, one], [one, proof("c", "c", machines="a+b", of=2, by="job-9")], [one, two, proof("d", "d", machines="a+b", of=2, by="job-1")], [proof("e", "e"), proof("f", "f")]):
+        with pytest.raises(Refused, match="not all the copies"):
+            release.one_group(bad)

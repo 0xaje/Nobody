@@ -1,8 +1,11 @@
 name: Nobody
 description: Run a test against a sealed copy of production that holds no listed customer value
 inputs:
-  policy: {description: The policy file, required: true}
-  test: {description: "A program that tests the machine in NOBODY_MACHINE, and passes with exit code 0", required: true}
+  policy: {description: "The policy file. Needed unless remove is given", default: ""}
+  test: {description: "A program that tests the machine in NOBODY_MACHINE, and passes with exit code 0. Needed unless remove is given", default: ""}
+  environment: {description: "The name of a machine that stays after the test and is used again, such as pr-12", default: ""}
+  remove: {description: "Only remove the environment of this name", default: ""}
+  wait: {description: "Minutes to wait for another person's approval, where the policy asks for it", default: "0"}
   fresh: {description: "true: make a new copy even if a valid one exists", default: "false"}
   nobody: {description: The nobody command, default: nobody}
   out: {description: A folder for the signed file and the report, default: nobody-out}
@@ -21,8 +24,12 @@ runs:
         FRESH: ${{ inputs.fresh }}
         NOBODY: ${{ inputs.nobody }}
         OUT: ${{ inputs.out }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        REMOVE: ${{ inputs.remove }}
+        WAIT: ${{ inputs.wait }}
         ENV_FILE: ${{ inputs.env-file }}
       run: |
         [ -z "$ENV_FILE" ] || . "$ENV_FILE"
-        fresh=(); [ "$FRESH" != true ] || fresh=(--fresh)
-        exec python3 "$GITHUB_ACTION_PATH/ci/run.py" --policy "$POLICY" --test "$TEST" --nobody "$NOBODY" --out "$OUT" "${fresh[@]}"
+        [ -z "$REMOVE" ] || exec python3 "$GITHUB_ACTION_PATH/ci/run.py" --remove "$REMOVE" --nobody "$NOBODY"
+        more=(--wait "$WAIT"); [ "$FRESH" != true ] || more+=(--fresh); [ -z "$ENVIRONMENT" ] || more+=(--environment "$ENVIRONMENT")
+        exec python3 "$GITHUB_ACTION_PATH/ci/run.py" --policy "$POLICY" --test "$TEST" --nobody "$NOBODY" --out "$OUT" "${more[@]}"
