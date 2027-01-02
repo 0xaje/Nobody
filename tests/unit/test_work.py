@@ -194,15 +194,15 @@ def test_limits_hold(here, capsys):
 def test_a_job_needs_room_in_the_storage(here):
     """Full storage does not fail a write: it waits for ever. So what virtax keeps back is not counted as free."""
     gib = 1 << 30
-    volume = SimpleNamespace(size=40 * gib, used=14 * gib)
+    volume = SimpleNamespace(size=40 * gib, used=16 * gib)
     client = SimpleNamespace(cluster=SimpleNamespace(pool=lambda: SimpleNamespace(volumes=(volume,), reserve=10 * gib)))
     limits = resources.limits(here.home)
     limits.storage(client)
     limits.storage(client, 2)
-    with pytest.raises(Refused, match="16 GiB .* needs 24"):
+    with pytest.raises(Refused, match="14 GiB .* needs 15"):
         limits.storage(client, 3)
     volume.used = 26 * gib
-    with pytest.raises(Refused, match="4 GiB .* needs 8"):
+    with pytest.raises(Refused, match="4 GiB .* needs 5"):
         limits.storage(client)
     volume.used = 35 * gib
     with pytest.raises(Refused, match="^0 GiB"):

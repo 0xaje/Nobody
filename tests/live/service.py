@@ -88,8 +88,8 @@ def main(client: virtax.Client, policies: Path) -> bool:
     started = until(f"/jobs/{second}", lambda j: len(j.get("stages", [])) > 1, 60)
     expect("then the second begins by itself", started.get("stages"), started)
     expect("and is stopped", ask("DELETE", f"/jobs/{second}")[0] == 202)
-    until(f"/jobs/{second}", lambda j: j.get("cleared"), 90)
-    service.running[f"{second}-recover"].wait(90)
+    told = until(f"/jobs/{second}", lambda j: j.get("cleared"), 90)
+    expect("and cleared up", told.get("cleared") and not told["released"], told)
 
     for what, needs in (("map", "before"), ("evidence", None), ("report", "bytes"), ("pdf", "bytes")):
         code, told = ask("GET", f"/jobs/{first}/{what}", token=dev)

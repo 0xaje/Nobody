@@ -88,10 +88,14 @@ def pairs(values: Sequence[str], kind: str, *, ordered: bool, avoid: Collection[
     With `ordered`, VALUES are every value of the column in the database's own order, without repeats: their first
     letters then become a rising code. That decides the order in every collation that sorts a to z.
     AVOID is every real value of the job: an invented one equal to any of them, or holding one, is thrown away.
-    With KEY the choice follows from the key and the value, so that the next job makes the same one. Who has the key can try
+    With KEY the choice follows from the key and the value, so that the next job makes the same one; of an
+    ordered column the first letters follow from all its values together. Who has the key can try
     whether an invented value is a guessed person's, so it stays with the controller, and no copy has it.
     """
-    pick = secrets.SystemRandom()
+    pick: random.Random = secrets.SystemRandom()
+    if key:
+        # The rising code can only be the same for the same values: one more between two others moves those after it.
+        pick = random.Random(hmac.new(key, b"\0order" + b"\0".join(v.encode() for v in values), hashlib.sha256).digest())
     make = email if kind == "email" else like if ordered or not locale else lambda value, pick: person(value, pick, locale)
     if ordered and len(set(values)) != len(values):
         raise CannotInvent("an ordered column was given with repeats")

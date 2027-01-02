@@ -16,6 +16,16 @@ def test_order_length_and_uniqueness_are_kept():
     assert not set(new) & set(EMAILS)
 
 
+def test_with_a_key_an_ordered_column_is_the_same_again():
+    """Its rising code was once drawn anew in each job, key or no key."""
+    key = bytes(range(32))
+    first = pairs(EMAILS, "email", ordered=True, avoid=EMAILS, key=key)
+    assert pairs(EMAILS, "email", ordered=True, avoid=EMAILS, key=key) == first
+    assert list(first.values()) == sorted(first.values())
+    assert pairs(EMAILS, "email", ordered=True, avoid=EMAILS, key=b"x" * 32) != first
+    assert pairs(EMAILS, "email", ordered=True, avoid=EMAILS) != first
+
+
 def test_an_invented_email_can_receive_nothing():
     assert all(new.endswith(".test") for new in pairs(EMAILS, "email", ordered=False, avoid=[]).values())
 

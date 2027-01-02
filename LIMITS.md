@@ -10,7 +10,8 @@ and forms below. It is not a promise that no personal data is left.
 - Compressed files (gzip, bzip2, xz, zip, and zstd where the machine has its tool) are opened in the source's fork. One that holds a
   listed value has to be dropped by the policy, or the job is refused. Nothing compressed is opened in memory, and nothing encrypted.
 - With `invent: {repeat: true}`, a customer becomes the same invented person in every copy. Whoever has the key for that can test whether
-  a person they guess is among the customers. Keep it as you keep the signing key.
+  a person they guess is among the customers. Keep it as you keep the signing key. In a column with an index, the invented values have to sort as the
+  real ones do. Their first letters therefore stay the same only until a customer is added or removed.
 - Invented phone numbers look real, so one may happen to be somebody's. A copy cannot reach the outside, so nobody is called.
 - Postgres values that are compressed or stored apart from their rows are refused.
 - Values so short that they turn up by chance are counted in `values_too_short` and not looked for.

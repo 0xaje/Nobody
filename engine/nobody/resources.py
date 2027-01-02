@@ -20,7 +20,7 @@ LIMITS = {
     "workspace_memory": (65536, "MiB of memory of all workspaces together"),
     "waiting": (20, "jobs that wait their turn in the service"),
     "free_disk": (5, "GiB that must be free before a job or a workspace is made"),
-    "free_storage": (8, "GiB of virtax's storage that must be free for each copy of a job"),
+    "free_storage": (5, "GiB of virtax's storage that must be free for each copy of a job"),
     "free_memory": (2048, "MiB that must be free before a workspace is made"),
 }
 
