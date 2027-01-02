@@ -1,5 +1,6 @@
 """The SDKs against the real service, with something in place of the engine."""
 
+import dis
 import importlib.util
 import json
 import shutil
@@ -69,6 +70,15 @@ def test_python(service):
     with pytest.raises(NobodyError) as no:
         Nobody("x", service.url).jobs()
     assert no.value.status == 401
+
+
+def test_a_route_that_answers_a_file_says_so():
+    """Or the SDKs read it as JSON, which a PDF is not."""
+    for route in serve.ROUTES:
+        steps = list(dis.get_instructions(route.do))
+        called = [getattr(serve.Service, str(then.argval), None) for one, then in zip(steps, steps[1:]) if one.argval == "s" and then.argval != "path"]
+        file = "read_bytes" in route.do.__code__.co_names or any(getattr(c, "__annotations__", {}).get("return") in ("bytes", "str") for c in called if callable(c))
+        assert route.raw == file, route.path
 
 
 def test_every_route_has_a_method_in_both():

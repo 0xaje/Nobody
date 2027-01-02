@@ -202,8 +202,8 @@ export class Nobody {
     return this.#json("POST", `/v1/schedules/${this.#name(name)}/now`);
   }
   /** The same as a PDF. */
-  async jobPdf(job: string): Promise<Record<string, unknown>> {
-    return this.#json("GET", `/v1/jobs/${this.#name(job)}/pdf`);
+  async jobPdf(job: string): Promise<Uint8Array> {
+    return new Uint8Array(await (await this.#ask("GET", `/v1/jobs/${this.#name(job)}/pdf`)).arrayBuffer());
   }
   /** What the signed file says, and what nobody-proof says of it. */
   async jobEvidence(job: string): Promise<Record<string, unknown>> {
@@ -222,8 +222,8 @@ export class Nobody {
     return this.#json("GET", `/v1/jobs/${this.#name(job)}/map`);
   }
   /** A page about the last 30 days: copies, approvals, security events, who may do what. */
-  async records(): Promise<Record<string, unknown>> {
-    return this.#json("GET", "/v1/records");
+  async records(): Promise<Uint8Array> {
+    return new Uint8Array(await (await this.#ask("GET", "/v1/records")).arrayBuffer());
   }
   /** Who may use this, as what, and which projects each sees. */
   async people(): Promise<Record<string, unknown>> {

@@ -13,7 +13,7 @@ Last updated 2 January 2027. The first table has every group of [the plan](SPEC.
 | --- | --- | --- |
 | F1 Environments | working | Found, added, looked at, their history (`product.py`, `service.py`). Moved in from another tool only as a list |
 | F2 Capture | working | By hand, by a schedule or for an incident; kept sealed, made from later (`product.py`) |
-| F3 Quarantine | working | No way out in any copy; stand-ins for mail and web services show what the app tried to send (`product.py`). They take plain mail and HTTP, not TLS |
+| F3 Quarantine | working | No way out in any copy; stand-ins for mail and web services show what the app tried to send (`product.py`). With TLS or without |
 | F4 Discovery | experimental | Emails, phones, cards, names, bank accounts, social security numbers, addresses, dates of birth, own patterns and words, secrets, logs, compressed files (`options.py`). [Measured](results/discovery.md) in Postgres and in Python: 29 of 39 columns seen, 4 of 19 innocent ones suspected. No machine learning, which the plan calls optional |
 | F5 Policies | working | One extends another, templates, comparison, the organisation's rules (`service.py`) |
 | F6 Invented data | working | Same length, order and person everywhere; names of five places. The same people in every copy is an option |

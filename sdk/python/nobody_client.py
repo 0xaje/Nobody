@@ -215,9 +215,9 @@ class Nobody:
         """Do it at the next moment."""
         return self.call("POST", f"/v1/schedules/{self._name(name)}/now")
 
-    def job_pdf(self, job: str) -> dict:
+    def job_pdf(self, job: str) -> bytes:
         """The same as a PDF."""
-        return self.call("GET", f"/v1/jobs/{self._name(job)}/pdf")
+        return self._ask("GET", f"/v1/jobs/{self._name(job)}/pdf")
 
     def job_evidence(self, job: str) -> dict:
         """What the signed file says, and what nobody-proof says of it."""
@@ -235,9 +235,9 @@ class Nobody:
         """Its memory page by page, before and after: what holds anything, where values were, and whose pages they are."""
         return self.call("GET", f"/v1/jobs/{self._name(job)}/map")
 
-    def records(self) -> dict:
+    def records(self) -> bytes:
         """A page about the last 30 days: copies, approvals, security events, who may do what."""
-        return self.call("GET", "/v1/records")
+        return self._ask("GET", "/v1/records")
 
     def people(self) -> dict:
         """Who may use this, as what, and which projects each sees."""
