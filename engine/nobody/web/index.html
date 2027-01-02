@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Nobody</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<div id="shell">
+  <aside id="side">
+    <a class="brand" href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="/icon.svg#mark"/></svg><span>Nobody</span></a>
+    <button id="menu" aria-expanded="false" aria-controls="nav">Menu</button>
+    <nav id="nav" aria-label="Pages"></nav>
+  </aside>
+  <div id="body">
+    <main id="main" tabindex="-1"></main>
+    <footer><span>Production, with nobody in it.</span><a href="#/docs">Documentation</a><a href="#/docs/limits">What is not checked</a><a href="/v1/openapi.json">API description</a></footer>
+  </div>
+</div>
+<div id="said" role="status" aria-live="polite"></div>
+<noscript>This page needs JavaScript. The command line and the API do not.</noscript>
+</body>
+</html>

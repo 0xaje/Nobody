@@ -31,6 +31,7 @@ from .errors import Refused
 
 NAME = people.NAME
 JOB = re.compile(r"job-[0-9a-f]{10}")
+KINDS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".json": "application/json"}
 SHOWN = ("job", "person", "approval", "what", "source", "group", "began", "result", "why", "released", "removed", "cleared", "stages")
 
 
@@ -560,8 +561,9 @@ def openapi() -> dict:
 
 
 def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHandler]:
-    web = Path(__file__).with_name("web.html").read_bytes()
-    rules = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    web = {"/" if p.name == "index.html" else f"/{p.name}": (KINDS[p.suffix], p.read_bytes()) for p in Path(__file__).with_name("web").iterdir() if p.suffix in KINDS}
+    # Styles may be inline for the report, which is shown in a frame that runs nothing. Scripts come from here and nowhere else.
+    rules = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'; connect-src 'self'; frame-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -625,8 +627,9 @@ def handler(service: Service, port: Callable[[], int]) -> type[BaseHTTPRequestHa
             # A page elsewhere could give this computer's address a name of its own.
             if self.headers.get("Host") not in {f"{h}:{port()}" for h in ("127.0.0.1", "localhost")} | ({service.url.removeprefix("https://")} if service.url else set()):
                 raise Problem(421, "this service answers to 127.0.0.1 and localhost only")
-            if self.command == "GET" and path == "/":
-                return self.answer(200, web.decode())
+            if self.command == "GET" and path in web:
+                kind, body = web[path]
+                return self.answer(200, body, Content_Type=kind)
             if self.doors(path, raw):
                 return None
             if self.command == "GET" and path == "/v1/openapi.json":
