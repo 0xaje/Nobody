@@ -15,7 +15,7 @@ from nobody.errors import Refused
 
 PROGRAMS = Path(os.environ.get("NOBODY_PROGRAMS", "/root/target/x86_64-unknown-linux-musl/release"))
 TEXT = Path("examples/shop/privacy.yaml").read_text(encoding="utf-8")
-built = pytest.mark.skipif(not (PROGRAMS / "nobody-check").exists(), reason="the programs are not built here")
+built = pytest.mark.skipif(not os.access(PROGRAMS / "nobody-check", os.X_OK), reason="the programs are not built here")
 
 
 class Here:

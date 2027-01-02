@@ -15,9 +15,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m venv venv && venv/bin/pip install -q . pytest pytest-xdist ruff pip-audit cyclonedx-bom
+      - run: python3 -m venv venv && venv/bin/pip install -q --upgrade pip && venv/bin/pip install -q . pytest pytest-xdist ruff pip-audit cyclonedx-bom
       - run: venv/bin/ruff check --select F engine ci sdk tests
-      - run: venv/bin/python -m pytest -q -n 4 tests/unit
+      # The attacks on the checker and on signed files are tried with the real programs.
+      - run: cargo build -q --release --locked -p nobody-check -p nobody-proof
+      - {run: venv/bin/python -m pytest -q -n 4 tests/unit, env: {NOBODY_PROGRAMS: "${{ github.workspace }}/target/release"}}
       - {name: Known holes, run: venv/bin/pip-audit --skip-editable}
       - {name: What it is made of, run: venv/bin/cyclonedx-py environment venv -o python.cdx.json}
       - uses: actions/upload-artifact@v4
