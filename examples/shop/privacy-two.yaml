@@ -27,7 +27,7 @@ keep: [/shop/listmonk]
 
 require: {unread_pages: 0, matches: 0, separate_from_source: true}
 # Looked for in every column of the database. One that is found and is not listed above stops the job.
-detect: [email, phone, card, name]
+detect: [email, phone, card, name, iban, ssn, address, birth]
 # Looked at by a person: listmonk's own settings, as it is installed with them, and the names of its two accounts.
 reviewed: [campaigns.from_email, settings.value, settings.value.return_path, settings.value.username, users.name]
 expires_after: 24h

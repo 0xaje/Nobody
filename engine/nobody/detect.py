@@ -10,18 +10,33 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .adapters.postgres import SYSTEM, Postgres
-from .forms import CARD, EMAIL, FORMS, PHONE, quoted
-from .policy import Pattern
+from .forms import ADDRESS, CARD, EMAIL, FORMS, IBAN, PERSON, PHONE, SSN, quoted
+from .policy import DETECTS, Pattern
 
 if TYPE_CHECKING:
     from .adapters import Database
     from .cluster import Guest
     from .policy import Policy
 
-KINDS = ("email", "phone", "card", "name")
-# A name has no form of its own, so its column's name has to say it.
+KINDS = DETECTS
+# A name has hardly a form of its own, so its column's name says it, or many values that begin with a given name we know.
 NAMED = re.compile(r"(^|_)(full|first|last|sur|given|family|middle|maiden|customer|contact|holder)_?name$|^(name|surname|fullname|firstname|lastname)$", re.I)
 PEOPLE = re.compile(r"(user|customer|client|person|people|member|subscriber|contact|employee|patient|account|profile)s?$", re.I)
+
+CALLED = {
+    "email": re.compile(r"(^|_)e_?mail(_?addr(ess)?)?$", re.I),
+    "phone": re.compile(r"(^|_)(phone|mobile|cell_?phone|telephone|tel|fax|msisdn|whatsapp)(_?(no|nr|number))?$", re.I),
+    "card": re.compile(r"(^|_)((credit_?)?card_?(no|nr|number)|pan)$", re.I),
+    "iban": re.compile(r"(^|_)(iban|(bank_?)?account_?(no|nr|number))$", re.I),
+    "ssn": re.compile(r"(^|_)(ssn|social_?security(_?(no|nr|number))?|national_?id|nin|bvn|bsn|tax_?id|passport(_?(no|nr|number))?)$", re.I),
+    "address": re.compile(r"(^|_)(street|(street|postal|home|billing|shipping|delivery)_?address|address_?(line)?_?[1-3]|addr|postcode|postal_?code|zip|zip_?code)$", re.I),
+    "birth": re.compile(r"(^|_)(dob|birth|birth_?(day|date)|date_?of_?birth|born(_?(on|at))?)$", re.I),
+}
+"""Columns whose name says what they hold, in whatever form that is written."""
+US = r"(^|[^0-9A-Za-z.:-])[2-9][0-9]{2}-[2-9][0-9]{2}-[0-9]{4}($|[^0-9A-Za-z:-])"
+"""Only for suggesting: numbers of orders look like this too."""
+SNAKE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+"""dateOfBirth is date_of_birth."""
 
 
 @dataclass(frozen=True)
@@ -31,11 +46,13 @@ class Suspect:
     rows: int
     of: int = 0
     """How many rows have anything in them."""
+    told: bool = False
+    """Known only by what its column is called."""
 
     @property
     def sure(self) -> str:
-        """How likely the whole column is of this kind. A name is only known by what its column is called."""
-        return "medium" if self.kind == "name" else "high" if self.rows * 2 > self.of else "medium" if self.rows * 20 > self.of else "low"
+        """How likely the whole column is of this kind."""
+        return "medium" if self.kind == "name" or self.told else "high" if self.rows * 2 > self.of else "medium" if self.rows * 20 > self.of else "low"
 
 
 def luhn(number: str) -> bool:
@@ -43,6 +60,27 @@ def luhn(number: str) -> bool:
     digits = [int(c) for c in number if c.isdigit()]
     total = sum(sum(divmod(2 * d, 10)) if n % 2 else d for n, d in enumerate(reversed(digits)))
     return 13 <= len(digits) <= 19 and len(set(digits)) > 1 and total % 10 == 0
+
+
+def iban(number: str) -> bool:
+    """Its two check digits, which one other in 97 has too."""
+    plain = number.replace(" ", "")
+    return 15 <= len(plain) <= 34 and int("".join(str(int(c, 36)) for c in plain[4:] + plain[:4])) % 97 == 1
+
+
+def tally(table: str, column: str, rows: int, seen: dict[str, int], wanted: tuple[str, ...]) -> Iterator[tuple[str, int, bool]]:
+    """Kind, rows, and whether only the column's name says so. SEEN has how many rows have each form."""
+    name = SNAKE.sub("_", column)
+    for kind in wanted:
+        count, called = seen.get(kind, 0), False
+        if kind == "name":
+            # A few products and places begin like people, so most of the column has to.
+            people = seen.get("person", 0)
+            count = rows if named_like_a_person(table, name) else people if people >= 5 and people * 2 >= rows else 0
+        elif not count and kind in CALLED and CALLED[kind].search(name):
+            count, called = rows, True
+        if count:
+            yield kind, count, called
 
 
 def named_like_a_person(table: str, name: str) -> bool:
@@ -73,7 +111,12 @@ def look(database: Database, wanted: tuple[str, ...], own: tuple[Pattern, ...] =
     if not isinstance(database, Postgres):
         return look_here(database, wanted, own)
     found, passed_over = [], []
-    asks = "".join(f", count(*) FILTER (WHERE v ~ '{p.pattern.replace(chr(39), chr(39) * 2)}')" for p in own)
+
+    def count(pattern: str) -> str:
+        return "count(*) FILTER (WHERE v ~ '" + pattern.replace("'", "''") + "')"
+
+    forms = {"email": EMAIL, "phone": f"({PHONE})|({US})", "ssn": SSN, "address": ADDRESS, "person": PERSON}
+    asks = ", ".join(count(p) for p in (*forms.values(), *(p.pattern for p in own)))
     for schema, table, column, kind in columns(database):
         place, name = f"{quoted(schema)}.{quoted(table)}", quoted(column)
         label = f"{table}.{column}" if schema == "public" else f"{schema}.{table}.{column}"
@@ -86,6 +129,10 @@ def look(database: Database, wanted: tuple[str, ...], own: tuple[Pattern, ...] =
                 " UNION ALL SELECT t.key, l.value FROM jsonb_array_elements(CASE jsonb_typeof(t.v) WHEN 'array' THEN t.v ELSE '[]' END) l) AS x(key, v))"
                 ", s(key, v) AS (SELECT key, v #>> '{}' FROM t WHERE jsonb_typeof(v) IN ('string', 'number'))"
             )
+        elif kind == "date" or kind.startswith("timestamp"):
+            if "birth" in wanted and CALLED["birth"].search(SNAKE.sub("_", column)) and (rows := int(database.ask(f"counting {label}", f"SELECT count({name}) FROM {place}"))):
+                found.append(Suspect(label, "birth", rows, rows, True))
+            continue
         elif kind.removesuffix("[]") in ("text", "character varying", "character", "citext", "bigint", "numeric", "name"):
             source = f"WITH s(key, v) AS (SELECT '', {name}::text FROM {place} WHERE {name} IS NOT NULL)"
         elif kind in ("bytea", "xml", "tsvector", "hstore") or kind.endswith("[]"):
@@ -95,20 +142,15 @@ def look(database: Database, wanted: tuple[str, ...], own: tuple[Pattern, ...] =
             continue
         said = database.ask(
             f"looking into {label}",
-            f"{source} SELECT json_agg(json_build_array(key, n, e, p, c, own)) FROM (SELECT key, count(*) FILTER (WHERE v <> '') AS n,"
-            f" count(*) FILTER (WHERE v ~ '{EMAIL}') AS e, count(*) FILTER (WHERE v ~ '{PHONE}') AS p,"
-            f" json_agg(substring(v FROM '[2-6][0-9 -]{{12,22}}')) FILTER (WHERE v ~ '{CARD}') AS c, json_build_array({asks.removeprefix(', ')}) AS own FROM s GROUP BY key) AS g",
+            f"{source} SELECT json_agg(json_build_array(key, n, c, i, forms)) FROM (SELECT key, count(*) FILTER (WHERE v <> '') AS n,"
+            f" json_agg(substring(v FROM '[2-6][0-9 -]{{12,22}}')) FILTER (WHERE v ~ '{CARD}') AS c,"
+            f" json_agg(substring(v FROM '[A-Z]{{2}}[0-9]{{2}}[0-9A-Z ]{{11,38}}')) FILTER (WHERE v ~ '{IBAN}') AS i, json_build_array({asks}) AS forms FROM s GROUP BY key) AS g",
         )
-        for key, rows, emails, phones, cards, others in json.loads(said or "[]"):
+        for key, rows, cards, accounts, counted in json.loads(said or "[]"):
             field = f"{label}.{key}" if key else label
-            counts = {
-                "email": emails,
-                "phone": phones,
-                "card": sum(luhn(c) for c in cards or []),
-                "name": rows if named_like_a_person(table, key or column) else 0,
-            }
-            counts |= {p.name: n for p, n in zip(own, others)}
-            found += [Suspect(field, what, counts[what], rows) for what in (*wanted, *(p.name for p in own)) if counts[what]]
+            seen = dict(zip((*forms, *(p.name for p in own)), counted))
+            seen |= {"card": sum(luhn(c) for c in cards or []), "iban": sum(any(iban(m[2]) for m in FORMS["iban"].finditer(a)) for a in accounts or [])}
+            found += [Suspect(field, what, n, rows, called) for what, n, called in tally(table, key or column, rows, seen, (*wanted, *(p.name for p in own)))]
     return found, passed_over
 
 
@@ -124,15 +166,12 @@ def look_here(database: Database, wanted: tuple[str, ...], own: tuple[Pattern, .
             for key, text in flat(value):
                 rows.setdefault(key, []).append(text)
         for key, texts in rows.items():
-            counts = {
-                "email": sum(bool(FORMS["email"].search(t)) for t in texts),
-                "phone": sum(bool(FORMS["phone"].search(t)) for t in texts),
-                "card": sum(any(luhn(m[2]) for m in FORMS["card"].finditer(t)) for t in texts),
-                "name": sum(bool(t) for t in texts) if named_like_a_person(table, key or column) else 0,
-            }
-            counts |= {p.name: sum(bool(re.search(p.pattern, t)) for t in texts) for p in own}
-            label = ".".join(filter(None, (table, column, key)))
-            found += [Suspect(label, what, counts[what], sum(bool(t) for t in texts)) for what in (*wanted, *(p.name for p in own)) if counts[what]]
+            seen = {kind: sum(bool(FORMS[kind].search(t)) for t in texts) for kind in ("email", "ssn", "address", "person")}
+            seen["phone"] = sum(bool(FORMS["phone"].search(t) or re.search(US, t)) for t in texts)
+            seen |= {kind: sum(any(right(m[2]) for m in FORMS[kind].finditer(t)) for t in texts) for kind, right in (("card", luhn), ("iban", iban))}
+            seen |= {p.name: sum(bool(re.search(p.pattern, t)) for t in texts) for p in own}
+            label, rows_here = ".".join(filter(None, (table, column, key))), sum(bool(t) for t in texts)
+            found += [Suspect(label, what, n, rows_here, called) for what, n, called in tally(table, key or column, rows_here, seen, (*wanted, *(p.name for p in own)))]
     return found, passed_over
 
 

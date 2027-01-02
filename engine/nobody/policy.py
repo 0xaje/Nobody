@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-DETECTS = ("email", "phone", "card", "name")
+DETECTS = ("email", "phone", "card", "name", "iban", "ssn", "address", "birth")
 REQUIRE = ("approval", "no_step_back", "same_state", "separate_from_source", "secrets_listed")
 JOINED = ("fields", "detect", "reviewed", "watch", "keep", "may_change", "drop")
 SPAN = re.compile(r"(\d+)([mhd])\Z")
@@ -301,7 +301,7 @@ def build(given: Any, digest: str) -> Policy:
         raise BadPolicy("keep must list at least one program")
     detect, reviewed = top.get("detect") or [], top.get("reviewed") or []
     if not isinstance(detect, list) or set(detect) - set(DETECTS):
-        raise BadPolicy("detect can list email, phone, card and name")
+        raise BadPolicy("detect can list " + ", ".join(DETECTS))
     if not isinstance(reviewed, list) or not all(isinstance(r, str) for r in reviewed) or (reviewed and not detect and not top.get("patterns")):
         raise BadPolicy("reviewed lists columns by name, and goes with detect")
     if kind == "sqlite" and any(isinstance(c, dict) and c.get("role") for c in top.get("credentials") or []):

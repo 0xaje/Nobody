@@ -8,7 +8,7 @@ export const POLICY = `version: 1
 source: shop-prod
 database: {kind: postgres, name: app, user: app}
 fields: [customers.email, customers.name]
-detect: [email, phone, card, name]   # one that is found and not listed stops the job
+detect: [email, phone, card, name, iban, ssn, address, birth]   # one that is found and not listed stops the job
 checks:
   health: checks/health.sh
   bug: checks/bug.sh

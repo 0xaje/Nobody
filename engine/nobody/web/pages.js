@@ -382,7 +382,7 @@ version: 1
 source: my-machine
 database: {kind: postgres, name: app, user: app}
 fields: [customers.email, customers.name, customers.phone]
-detect: [email, phone, card, name]   # one that is found and not listed stops the job
+detect: [email, phone, card, name, iban, ssn, address, birth]   # one that is found and not listed stops the job
 checks:
   health: checks/health.sh           # exits 0 when the app works
   bug: checks/bug.sh                 # prints present or absent

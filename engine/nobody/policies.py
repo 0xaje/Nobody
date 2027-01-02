@@ -39,7 +39,7 @@ database:
 {TEMPLATES[kind]}fields:                            # every column that holds something of a customer
   - users.email
   - users.name
-detect: [email, phone, card, name] # a column that looks like one and is not listed stops the job
+detect: [email, phone, card, name, iban, ssn, address, birth] # a column that looks like one and is not listed stops the job
 credentials: []                    # secrets that the copy gets new ones for; see the README
 checks:
   health: checks/health.sh         # exits 0 when the app works

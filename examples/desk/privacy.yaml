@@ -18,7 +18,7 @@ checks:
 keep: [/usr/local/bin/python3.13]
 
 require: {unread_pages: 0, matches: 0, separate_from_source: true}
-detect: [email, phone, card, name]
+detect: [email, phone, card, name, iban, ssn, address, birth]
 # A ticket's text names its customer, whose email and name are listed above and so are replaced in it as well.
 reviewed: [tickets.details.text]
 expires_after: 24h

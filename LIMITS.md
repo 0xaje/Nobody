@@ -5,7 +5,7 @@ and forms below. It is not a promise that no personal data is left.
 
 **What is looked for**
 
-- Only the values of the fields and credentials that the policy lists. `detect` suggests more columns, and it can miss some.
+- Only the values of the fields and credentials that the policy lists. `detect` suggests more columns, and it misses some: 10 of 39 invented ones in [the measurement](results/discovery.md), such as names of places whose given names it does not know.
 - As UTF-8, UTF-16, base64 in all three alignments, hexadecimal, URL-encoded and JSON-escaped text; emails in any letter case.
 - Compressed files (gzip, bzip2, xz, zip, and zstd where the machine has its tool) are opened in the source's fork. One that holds a
   listed value has to be dropped by the policy, or the job is refused. Nothing compressed is opened in memory, and nothing encrypted.
