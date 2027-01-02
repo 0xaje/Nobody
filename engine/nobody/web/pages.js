@@ -216,7 +216,7 @@ export const database = about("database", "Database inspector", "Which columns h
     table([["Column", r => mono(r.place)], ["Looks like", r => r.kind], ["Rows", r => num(r.n), "n"], ["", r => (r.listed ? state("Listed, replaced", "good") : state("Covered by another listed value, or allowed by the policy"))]], rows, "Nothing that looks personal was found."),
     h("h2", null, "Could not be looked into"), h("p", null, list(d.not_looked_into)),
     h("h2", null, "Values that were replaced"), table([["Where from", r => mono(r[0])], ["Different values", r => num(r[1]), "n"]], Object.entries(values)),
-    clean.state && typeof clean.state === "object" && clean.state.tables && [h("h2", null, "Rows after cleaning"), table([["Table", r => mono(r[0])], ["Rows", r => num(r[1]), "n"]], Object.entries(clean.state.tables))],
+    clean.holds?.tables && [h("h2", null, "Rows after cleaning"), table([["Table", r => mono(r[0])], ["Rows", r => num(r[1]), "n"]], Object.entries(clean.holds.tables))],
     c.cache && [h("h2", null, "Cache"), h("pre", null, JSON.stringify(c.cache, null, 2))],
   ];
 });

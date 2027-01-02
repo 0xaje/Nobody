@@ -46,7 +46,7 @@ def main(client: virtax.Client, one: Path, two: Path) -> bool:
     proofs = [str(p) for p in sorted((home / "jobs").glob("*.proof"))]
     if code:
         return False
-    queues = [s["state"].get("queues") for p in proofs for s in json.loads(Path(p).with_suffix(".json").read_text(encoding="utf-8"))["stages"] if s.get("state", "") not in ("", "done") and isinstance(s["state"], dict)]
+    queues = [s["holds"].get("queues") for p in proofs for s in json.loads(Path(p).with_suffix(".json").read_text(encoding="utf-8"))["stages"] if "holds" in s]
     expect("what waits in Redis was counted", any(q and q.get("list entries") for q in queues), queues)
     now = there()
     code, told = nobody("open", proofs[0], proofs[0])

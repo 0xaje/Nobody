@@ -15,6 +15,8 @@ Every bug found while building Nobody, in Nobody or elsewhere. None of these rep
 | [009](009-expired-copy-ended-as-refused.md) | Opening an expired copy ended with 1, where our own description says 3 | Nobody | solved | |
 | [010](010-two-jobs-at-once.md) | A job cut off another one that ran at the same time | Nobody | solved | |
 | [011](011-missing-command-read-as-a-failed-test.md) | The CI step said "your test failed" when nothing was tested | Nobody | solved | |
+| [012](012-progress-written-over-a-result.md) | The signed file said "done" where it should say what the machine held | Nobody | solved | |
+| [013](013-full-storage-waits-for-ever.md) | A job stood still when virtax's storage was full | Nobody | solved | |
 
 No bug in virtax has been confirmed. One thing was seen and could not be repeated: on 30 December, clocks of forked machines
 stood still on a host whose own clock was `kvm-clock`. On 31 December, with virtax 0.1.29, 4 of 4 forks' clocks ran there.

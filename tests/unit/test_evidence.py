@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from nobody import evidence, recover, release
+from nobody import evidence, pipeline, recover, release
 from nobody.errors import Inconclusive, Refused
 from nobody.sever import Severer
 
@@ -22,6 +22,20 @@ def test_what_a_job_did_not_do_is_missing_and_never_a_pass():
     assert checks["memory"] is None and checks["network"] is None and checks["source"] == {}
     failed = built(journal(stages=[{"stage": "seal", "state": "failed", "tried": ["a"]}]))["checks"]
     assert failed["network"] is None
+
+
+def test_what_the_machine_held_is_in_the_evidence():
+    """A stage's own progress was once written over it, and the signed file said only "done"."""
+    job = object.__new__(pipeline.Job)
+    job.journal, job.write, job.say = {"stages": []}, lambda: None, lambda line: None
+    for name, rows in (("inventory", 5), ("clean", 4)):
+        with job.stage(name) as told:
+            told["holds"] = {"tables": {"people": rows}}
+    told = built(journal(stages=job.journal["stages"]))["checks"]["state"]
+    assert (told["before"]["tables"], told["after"]["tables"]) == ({"people": 5}, {"people": 4})
+    with pytest.raises(AssertionError, match="over its own"), job.stage("clean") as told:
+        told["state"] = {}
+    assert job.journal["stages"][-1]["state"] == "failed"
 
 
 def test_evidence_that_would_hold_a_value_is_not_signed(tmp_path):

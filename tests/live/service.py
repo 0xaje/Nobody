@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -100,7 +101,8 @@ def main(client: virtax.Client, policies: Path) -> bool:
     expect("and works in it", code == 200 and told["out"].strip() == "42", told)
     code, told = ask("POST", "/workspaces/mine/check", {}, dev)
     expect("the bug is in it", code == 200 and told["bug"] == "present", told)
-    expect("a developer cannot let it online", ask("POST", "/workspaces/mine/online", {"on": True}, dev)[0] in (400, 403))
+    code, told = ask("POST", "/workspaces/mine/online", {"on": True}, dev)
+    expect("a developer cannot let it online", code == 409 and "only an operator" in str(told), (code, told))
     code, told = ask("POST", "/fixes", {"name": "repair", "copy": first, "script": REPAIR}, agent)
     expect("an agent proposes a fix", code == 201, told)
     code, told = ask("POST", "/fixes/repair/try", {}, agent)
@@ -114,7 +116,7 @@ def main(client: virtax.Client, policies: Path) -> bool:
     expect("the workspace is removed", code == 200, told)
     code, told = ask("DELETE", "/copies/desk-copy")
     expect("the copy is archived", code == 200, told)
-    service.now("recover")
+    subprocess.run([sys.executable, "-m", "nobody", "recover"], check=True, capture_output=True)
     expect("nothing is left", there() == before, there() - before)
     server.shutdown()
     return all(passed)

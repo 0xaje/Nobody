@@ -87,8 +87,8 @@ def build(journal: dict, *, ends_after: float, policy: dict, software: dict, art
         "detection": of("inventory", "detected", "not_looked_into", "secrets_not_named", "archives"),
         "own_checks": {"source": stages.get("inventory", {}).get("own_checks"), "copy": stages.get("test the bug", {}).get("own_checks")},
         "state": {
-            "before": stages.get("inventory", {}).get("state"),
-            "after": stages.get("clean", {}).get("state"),
+            "before": stages.get("inventory", {}).get("holds"),
+            "after": stages.get("clean", {}).get("holds"),
             "changes": stages.get("clean", {}).get("changes"),
             "health_seconds": [stages.get(s, {}).get("health_seconds") for s in ("inventory", "test the app")],
         },

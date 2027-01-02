@@ -99,6 +99,9 @@ class Job:
             entry["state"] = "failed"
             raise
         else:
+            if entry["state"] != "running" or entry["stage"] != name:
+                entry |= {"stage": name, "state": "failed"}
+                raise AssertionError(f"the stage {name} wrote a result over its own name or progress")
             entry["state"] = "done"
         finally:
             entry["seconds"] = round(time.monotonic() - began, 2)
@@ -360,7 +363,7 @@ class Job:
             raise Refused("compressed files hold listed values, and the policy does not drop them: " + ", ".join(kept[:12]))
         told["shape"] = self.shape(reader)
         self.state = state.take(reader, self.policy)
-        told["state"] = state.brief(self.state)
+        told["holds"] = state.brief(self.state)
         began = time.monotonic()
         self.script(reader, self.policy.health)
         told["health_seconds"] = round(time.monotonic() - began, 3)
@@ -424,7 +427,7 @@ class Job:
             # First, as every command started in the copy is given the record's variables.
             told["variables_replaced"] = record.replace(self.cluster.client, copy.machine, listed.pairs)
             told.update(self.clean(copy, listed))
-            told["state"], told["changes"] = state.brief(self.after), state.briefly(changed := state.changes(self.state, self.after, (*self.policy.may_change, *self.dropped)))
+            told["holds"], told["changes"] = state.brief(self.after), state.briefly(changed := state.changes(self.state, self.after, (*self.policy.may_change, *self.dropped)))
             if self.policy.same_state and (lost := [c["what"] for c in changed if c["how"] == "lost"]):
                 raise Refused("the copy lost more than its values: " + ", ".join(lost[:12]))
             checked = told["indexes_checked"]
