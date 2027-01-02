@@ -1,4 +1,4 @@
-import { $, door, get, h, may, say } from "./kit.js";
+import { $, door, get, h, keeping, may, say } from "./kit.js";
 import * as p from "./pages.js";
 import { docs } from "./docs.js";
 
@@ -39,8 +39,10 @@ async function show(again) {
   try {
     const does = two[name] ? two[name][args.length ? 1 : 0] : page[2], got = await does(args, live);
     clearTimeout(slow);
-    const y = scrollY; put(got);
-    if (again) scrollTo(0, y); else if (alive()) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
+    const y = scrollY;
+    if (again) { keeping(main, () => put(got)); return scrollTo(0, y); }
+    put(got);
+    if (alive()) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
   } catch (e) {
     clearTimeout(slow);
     if (!alive()) return;

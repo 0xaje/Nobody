@@ -57,14 +57,31 @@ export async function save(method, path, name, body) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+/** Does WORK once at a time. The button is not disabled while it waits, as that would take the focus from who uses the keyboard. */
+async function once(b, work) {
+  if (b.getAttribute("aria-busy")) return;
+  b.setAttribute("aria-busy", "true"); b.setAttribute("aria-disabled", "true");
+  try { await work(); } catch (e) { say(e.message, true); }
+  b.removeAttribute("aria-busy"); b.removeAttribute("aria-disabled");
+}
+
+/** For a part that is shown anew: gives back the focus to what stands where it was. */
+export function keeping(part, put) {
+  const was = document.activeElement, all = () => [...part.querySelectorAll("a, button, input, select, textarea, [tabindex]")];
+  const held = part.contains(was) && was !== part, like = e => e.tagName === was.tagName && e.name === was.name && (e.name || e.textContent === was.textContent);
+  const nth = held ? all().filter(like).indexOf(was) : -1, at = held ? all().indexOf(was) : -1;
+  put();
+  if (!held || part.contains(document.activeElement) && document.activeElement !== part) return;
+  const now = all();
+  (now.filter(like)[nth] || now[Math.min(at, now.length - 1)] || part).focus({ preventScroll: true });
+}
+
 /** A button that does something: it waits while it is done, and says why when it fails. */
 export function act(what, how, { main, risk, sure: question, plain } = {}) {
   const b = h("button", { type: "button", class: main ? "main" : risk ? "risk" : plain ? "plain" : null }, what);
   b.onclick = async () => {
     if (question && !(await sure(question, what))) return;
-    b.disabled = true; b.setAttribute("aria-busy", "true");
-    try { await how(b); } catch (e) { say(e.message, true); }
-    b.disabled = false; b.removeAttribute("aria-busy");
+    await once(b, () => how(b));
   };
   return b;
 }
@@ -100,9 +117,7 @@ export function form(fields, what, how) {
       const v = x.kind === "tick" ? into[x.name].checked : x.kind === "file" ? into[x.name].files[0] : into[x.name].value.trim();
       if (v !== "" && v !== undefined && v !== false) told[x.name] = x.kind === "number" ? Number(v) : x.kind === "names" ? v.split(/[\s,]+/) : x.kind === "text" ? into[x.name].value : v;
     }
-    b.disabled = true;
-    try { await how(told, f); } catch (x) { say(x.message, true); }
-    b.disabled = false;
+    await once(b, () => how(told, f));
   });
   return f;
 }

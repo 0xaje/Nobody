@@ -52,3 +52,8 @@ def test_nothing_is_read_as_html_and_nothing_comes_from_elsewhere():
     for path in WEB.iterdir():
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"(?:src|href)=\"https?:|url\(|@import|from \"https?:", text), path
+
+
+def test_a_button_keeps_the_focus_while_it_works():
+    """A disabled one loses it, and who uses the keyboard begins again at the top."""
+    assert not re.search(r"\bb\.disabled = true", "".join(TEXT.values()))

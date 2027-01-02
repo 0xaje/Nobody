@@ -55,9 +55,12 @@ def main(client: virtax.Client, desk: Path, rust: str) -> bool:
         passed.append(bool(met))
         print("ok    " if met else "FAILED", f"{time.monotonic() - began:5.0f} s ", what, "" if met else str(told)[:1500], flush=True)
 
+    def schedule() -> dict:
+        return next(s for s in api.schedules()["schedules"] if s["name"] == "try")
+
     def until(met, seconds: int) -> dict:
         ends = time.monotonic() + seconds
-        while not met(told := api.schedule("try")) and time.monotonic() < ends:
+        while not met(told := schedule()) and time.monotonic() < ends:
             time.sleep(1)
         return told
 
@@ -69,7 +72,7 @@ def main(client: virtax.Client, desk: Path, rust: str) -> bool:
     api.pause_schedule("try")
     api.now_schedule("try")
     time.sleep(3)
-    expect("a paused schedule does nothing", not api.schedule("try")["runs"], api.schedule("try"))
+    expect("a paused schedule does nothing", not schedule()["runs"], schedule())
     api.resume_schedule("try")
     api.now_schedule("try")
     told = until(lambda s: s["runs"], 60)

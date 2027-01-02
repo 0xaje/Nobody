@@ -35,7 +35,7 @@ p{margin:0 0 10px;max-width:70ch}.soft{color:var(--soft)}.mono{font-family:var(-
 button,.button{font:inherit;font-weight:550;padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block;transition:background .12s}
 button:hover,.button:hover{background:var(--pick)}
 button.main,.button.main{background:var(--mint);border-color:var(--mint);color:var(--obsidian)}button.main:hover,.button.main:hover{background:#8aecc8}
-button.risk{color:var(--bad)}button:disabled{opacity:.55;cursor:progress}button.plain{border:0;background:none;padding:2px 4px;color:var(--good);text-decoration:underline}
+button.risk{color:var(--bad)}button:disabled,button[aria-busy]{opacity:.55;cursor:progress}button.plain{border:0;background:none;padding:2px 4px;color:var(--good);text-decoration:underline}
 button[aria-pressed=true]{background:var(--ink);color:var(--page);border-color:var(--ink)}
 form.fields{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));align-items:start;max-width:860px}
 form.fields .wide,form.fields .end{grid-column:1/-1}
