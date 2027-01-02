@@ -191,6 +191,24 @@ def test_limits_hold(here, capsys):
         resources.limits(here.home).room(here.home, client, "bob")
 
 
+def test_a_job_needs_room_in_the_storage(here):
+    """Full storage does not fail a write: it waits for ever. So what virtax keeps back is not counted as free."""
+    gib = 1 << 30
+    volume = SimpleNamespace(size=40 * gib, used=14 * gib)
+    client = SimpleNamespace(cluster=SimpleNamespace(pool=lambda: SimpleNamespace(volumes=(volume,), reserve=10 * gib)))
+    limits = resources.limits(here.home)
+    limits.storage(client)
+    limits.storage(client, 2)
+    with pytest.raises(Refused, match="16 GiB .* needs 24"):
+        limits.storage(client, 3)
+    volume.used = 26 * gib
+    with pytest.raises(Refused, match="4 GiB .* needs 8"):
+        limits.storage(client)
+    volume.used = 35 * gib
+    with pytest.raises(Refused, match="^0 GiB"):
+        limits.storage(client)
+
+
 def test_no_body_can_bring_an_option():
     route = next(r for r in serve.ROUTES if r.name == "try_fix")
     serve.checked(route, {"others": ["a", "b"]})

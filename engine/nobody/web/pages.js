@@ -433,7 +433,7 @@ export async function integrations() {
     h("pre", null, `curl -H "Authorization: Bearer $NOBODY_TOKEN" ${location.origin}/v1/copies`),
   ];
 }
-const LIMIT = { workspaces: "Workspaces at the same time", workspaces_each: "Workspaces of one person", workspace_memory: "MiB of memory of all workspaces together", waiting: "Jobs that wait their turn", free_disk: "GiB that must be free before anything is made", free_memory: "MiB that must be free before a workspace is made" };
+const LIMIT = { workspaces: "Workspaces at the same time", workspaces_each: "Workspaces of one person", workspace_memory: "MiB of memory of all workspaces together", waiting: "Jobs that wait their turn", free_disk: "GiB that must be free before anything is made", free_storage: "GiB of virtax's storage that must be free for each copy of a job", free_memory: "MiB that must be free before a workspace is made" };
 export async function resources(_, live) {
   const r = await get("/resources");
   return [

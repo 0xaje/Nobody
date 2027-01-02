@@ -20,6 +20,7 @@ LIMITS = {
     "workspace_memory": (65536, "MiB of memory of all workspaces together"),
     "waiting": (20, "jobs that wait their turn in the service"),
     "free_disk": (5, "GiB that must be free before a job or a workspace is made"),
+    "free_storage": (8, "GiB of virtax's storage that must be free for each copy of a job"),
     "free_memory": (2048, "MiB that must be free before a workspace is made"),
 }
 
@@ -48,6 +49,14 @@ class Limits:
         free = shutil.disk_usage(home if home.exists() else "/").free >> 30
         if free < self.values["free_disk"]:
             raise Refused(f"{free} GiB of disk are free, and at least {self.values['free_disk']} must be")
+
+    def storage(self, client: virtax.Client, copies: int = 1) -> None:
+        """When virtax's storage is full, a machine's write waits for room without end. So a job asks before it begins."""
+        pool = client.cluster.pool()
+        # What virtax keeps for new disks, points and memory is of no use to a disk that a job is writing to.
+        free = (sum(volume.size - volume.used for volume in pool.volumes) - pool.reserve) >> 30
+        if free < (least := self.values["free_storage"] * copies):
+            raise Refused(f"{max(free, 0)} GiB of virtax's storage are free beside what it keeps back, and this needs {least}")
 
 
 def limits(home: Path) -> Limits:

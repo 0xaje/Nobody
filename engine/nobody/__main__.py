@@ -127,6 +127,7 @@ def new_job(client: virtax.Client, asked: policy.Policy, checks: Path, given: ar
 def about_make(job: Job, client: virtax.Client, given: argparse.Namespace) -> None:
     """What is asked of a job beside its policy, looked at before anything is made."""
     resources.limits(HOME).disk(HOME)
+    resources.limits(HOME).storage(client)
     if given.name and (not people.NAME.fullmatch(given.name) or given.name.startswith("job-")):
         raise Refused("a copy's name has letters, digits and . _ -, and does not look like a job's")
     if given.incident:
@@ -352,6 +353,8 @@ def main() -> int:
                 for job, path in zip(jobs, given.policies):
                     policies.obey(HOME, job.policy)
                     policies.keep(HOME, path, job.policy)
+                resources.limits(HOME).disk(HOME)
+                resources.limits(HOME).storage(client, len(jobs))
             except Refused as why:
                 answer({"why": str(why), "jobs": []}, f"refused: {why}")
                 return 1
