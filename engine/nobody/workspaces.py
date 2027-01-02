@@ -451,8 +451,20 @@ def run(given: argparse.Namespace, desk: Desk) -> int:
 
 STAND_IN = """set -e
 while read -r address host; do grep -q " $host$" /etc/hosts || echo "$address $host" >>/etc/hosts; done
-nohup /run/nobody-standin /run/nobody-standin.log "$@" >/run/nobody-standin.said 2>&1 </dev/null &
-for i in 1 2 3 4 5 6 7 8 9 10; do grep -q ready /run/nobody-standin.said 2>/dev/null && exit 0; sleep 0.3; done; cat /run/nobody-standin.said >&2; exit 1"""
+nohup /run/nobody-standin /run/nobody-standin.log /run/nobody-standin.pem "$@" >/run/nobody-standin.said 2>&1 </dev/null &
+for i in 1 2 3 4 5 6 7 8 9 10; do grep -q ready /run/nobody-standin.said 2>/dev/null && ready=1 && break; sleep 0.3; done
+[ "$ready" ] || { cat /run/nobody-standin.said >&2; exit 1; }
+# So that programs here believe the stand-ins' certificates. Debian's own way also makes the links that OpenSSL looks for.
+if command -v update-ca-certificates >/dev/null; then
+    mkdir -p /usr/local/share/ca-certificates
+    cp /run/nobody-standin.pem /usr/local/share/ca-certificates/nobody-standin.crt
+    update-ca-certificates >/dev/null 2>&1 && echo whole && exit 0
+fi
+for list in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    [ -f "$list" ] && cat /run/nobody-standin.pem >>"$list" && echo whole && exit 0
+done
+echo none"""
+TRUSTED = "/run/nobody-standin.pem"
 SERVICE = re.compile(r"([a-z0-9]([a-z0-9.-]{0,200}[a-z0-9])?):(\d{1,5})=(mail|web)\Z")
 TRYING = "cat /run/nobody-standin.log 2>/dev/null; echo; cat /proc/net/tcp /proc/net/tcp6 2>/dev/null; true"
 
@@ -470,8 +482,8 @@ def stand_in(desk: Desk, client: virtax.Client, one: dict, services: list[str]) 
     guest = Guest(client, one["machine"])
     guest.put("/run/nobody-standin", (desk.programs / "nobody-standin").read_bytes())
     lines = "".join(f"{address} {host}\n" for host, address in hosts.items()).encode()
-    guest.must("starting the stand-ins", ["sh", "-c", STAND_IN, "sh", *(f"{f[1]}:{f[3]}={hosts[f[1]]}:{f[3]}={f[4]}" for f in found if f)], lines)
-    return records(desk.home).change(one["name"], lambda r: r.update(stand_ins=services))
+    said = guest.must("starting the stand-ins", ["sh", "-c", STAND_IN, "sh", *(f"{f[1]}:{f[3]}={hosts[f[1]]}:{f[3]}={f[4]}" for f in found if f)], lines)
+    return records(desk.home).change(one["name"], lambda r: r.update(stand_ins=services, stand_ins_trusted=said.split()[-1:] == [b"whole"], stand_ins_certificate=TRUSTED))
 
 
 def traffic(client: virtax.Client, one: dict) -> dict:

@@ -23,6 +23,12 @@ for _ in $(seq 50); do ! python3 /desk/ask.py GET /health </desk/api-token >/dev
 """
 NOTHING = "true\n"
 BREAKS = "mv /desk/desk.py /desk/gone.py; for p in /proc/[0-9]*; do [ \"$(tr '\\0' ' ' <$p/cmdline 2>/dev/null)\" != 'python3 /desk/desk.py ' ] || kill ${p#/proc/}; done; sleep 1\n"
+SECURE = """import smtplib, ssl, urllib.request
+print(urllib.request.urlopen("https://api.pay.example/v1/charge", b"{}", timeout=5).status)
+with smtplib.SMTP("mail.example.com", 587, timeout=5) as post:
+    post.starttls(context=ssl.create_default_context())
+    post.sendmail("a@example.com", ["b@example.com"], "Subject: x\\n\\nno one reads this")
+print("sent")"""
 SENDS = """
 import smtplib, socket, urllib.request
 with smtplib.SMTP('mail.example.com', 25, timeout=10) as mail:
@@ -94,12 +100,15 @@ def main(path: Path) -> bool:
         code, told = nobody("workspace", "size", "second", "--cpus", "1")
         expect("its size changes", code == 0 and told["cpus"] == 1, told)
 
-        code, told = nobody("workspace", "standin", "mine", "mail.example.com:25=mail", "api.pay.example:80=web")
-        expect("stand-ins take the place of two services", code == 0, told)
+        code, told = nobody("workspace", "standin", "mine", "mail.example.com:25=mail", "api.pay.example:80=web", "api.pay.example:443=web", "mail.example.com:587=mail")
+        expect("stand-ins take the place of two services, with TLS and without", code == 0 and told["stand_ins_trusted"], told)
         code, told = nobody("workspace", "run", "mine", "--script", "-", given=f"python3 - <<'X'\n{SENDS}\nX\n(python3 -c \"import socket; socket.create_connection(('203.0.113.5', 443), 30)\" >/dev/null 2>&1 &) ; sleep 1")
         expect("the app's mail and payment are taken", code == 0 and told["out"].strip() == "200", told)
         code, told = nobody("workspace", "traffic", "mine")
         kinds = sorted(s["kind"] for s in told.get("sent", []))
+        secure = nobody("workspace", "run", "mine", "--script", "-", given=f"python3 - <<'X'\n{SECURE}\nX")[1]
+        taken = [(s["kind"], s["tls"]) for s in nobody("workspace", "traffic", "mine")[1]["sent"]][-2:]
+        expect("over TLS too, and the app believes the certificate", secure["out"].split() == ["200", "sent"] and taken == [("web", True), ("mail", True)], (secure, taken))
         expect("both are seen, with what it tries in vain", code == 0 and kinds == ["mail", "web"] and "203.0.113.5" in str(told["trying"]) and "no one reads" not in str(told), told)
 
         code, told = nobody("workspace", "new", "robot", "--from", "desk-monday", "--hours", "1", "--agent", person="bot", role="agent")

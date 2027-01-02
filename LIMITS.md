@@ -41,8 +41,9 @@ and forms below. It is not a promise that no personal data is left.
   not supported: a replica that streams would be cut off.
 - Queues: what waits in Redis's lists and streams is counted before and after. RabbitMQ, Kafka and other brokers have no adapter. Their
   memory and files are cleaned and checked like those of any program, but nobody tried whether they then still work.
-- Stand-ins for outside services take plain mail and plain HTTP. An app that insists on TLS, or calls an address by number, is only
-  seen to try in vain.
+- Stand-ins for outside services take mail and web requests, with TLS or without. For TLS the workspace trusts an authority made for it. A program that read its list
+  of authorities before that, or brings a list of its own, as Java, Node.js and some Python libraries do, has to be given `/run/nobody-standin.pem` or started again. An app that
+  calls an address by number is only seen to try in vain.
 - People have roles in the API only: whoever can run the command on the computer can do everything. The API listens on one computer, and needs something in front of it for https. Whoever may put files in its policies folder can run scripts in
   copies.
 - virtax 0.1.29 with the patch in `patches/virtax`, on one worker, on x86-64. With normal virtax a separate copy is refused.

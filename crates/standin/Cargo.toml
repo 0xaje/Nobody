@@ -6,4 +6,6 @@ description = "Stands in for mail and web services inside a sealed copy, and wri
 license = "Apache-2.0"
 
 [dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde_json = "1"
