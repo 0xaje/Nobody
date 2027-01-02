@@ -77,7 +77,7 @@ def test_the_log_shows_a_change(tmp_path):
     told = log.read()
     assert told["whole"] and len(told["entries"]) == 20
     lines = log.path.read_text().splitlines()
-    for changed, at in ((lines[:5] + lines[6:], 6), ([*lines[:5], lines[5].replace("ada", "eve"), *lines[6:]], 7), ([*lines[:5], "not JSON", *lines[6:]], 6)):
+    for changed, at in ((lines[:5] + lines[6:], 6), ([*lines[:5], lines[5].replace('"ada"', '"eve"'), *lines[6:]], 7), ([*lines[:5], "not JSON", *lines[6:]], 6)):
         log.path.write_text("\n".join(changed) + "\n")
         assert (log.read()["whole"], log.read()["broken_at"]) == (False, at)
 

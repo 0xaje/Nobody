@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/public-run.yml, lab/server.sh, patches/**, action.yml, ci/run.py]
+    paths: [.github/workflows/public-run.yml, lab/server.sh, patches/**, action.yml, ci/run.py, tests/live/product.py]
 permissions:
   contents: read
 concurrency:
@@ -44,6 +44,10 @@ jobs:
       - name: The action said passed, then failed
         env: {SAID: "${{ steps.fixed.outputs.result }} ${{ steps.broken.outputs.result }} ${{ steps.broken.outcome }}"}
         run: echo "$SAID" | tee said; [ "$SAID" = "passed failed failure" ]
+      - name: All that people do with a copy, from an environment to an accepted fix
+        run: |
+          set -a; . ~/virtax.env; set +a
+          cd engine && NOBODY_PROGRAMS=~/bin PYTHONPATH=. ~/venv/bin/python ../tests/live/product.py ../examples/desk/privacy.yaml 2>&1 | tee ../said
       - name: Say what came out
         if: always()
         run: |
@@ -51,7 +55,7 @@ jobs:
           mkdir -p out && cp ~/.nobody/jobs/*.proof ~/.nobody/jobs/*.html ~/.nobody/proof.key.pub out/ 2>/dev/null || true
       - name: Say what failed
         if: failure()
-        run: echo "::error::$(tail -n 25 said | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+        run: echo "::error::$(tail -n 50 said | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: signed-file-and-report, path: out/, if-no-files-found: ignore}
