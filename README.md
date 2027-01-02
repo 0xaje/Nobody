@@ -3,11 +3,11 @@
 **Production, with nobody in it.** Nobody turns a running virtax machine into a separate working copy that keeps the real bug
 and holds none of the customer values you list.
 
-**10 of 10 runs in a row were verified on real virtax, in about 2 minutes 12 seconds each.** Each has a [signed file](results/README.md).
+**100 of 100 runs in a row were verified on real virtax, in about 2 minutes 13 seconds each.** Each has a [signed file](results/README.md).
 
 | Checked from outside | Ordinary virtax copy | Nobody copy |
 | --- | --- | --- |
-| Listed customer values and passwords in memory | **about 13,700** | **0** |
+| Listed customer values and passwords in memory | **about 8,800** | **0** |
 | on disk, every block, deleted files included | not cleaned | **0** |
 | The app and database are the same running processes | yes | yes |
 | The real bug ([listmonk #3331](https://github.com/knadh/listmonk/issues/3331)) | present | **present** |
@@ -74,8 +74,9 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
 
 ## Results
 
-- **Ten runs in a row, each listed however it ended:** [results/](results/README.md). 13,259 to 14,147 matches in memory before,
-  0 after, in 2 GiB of memory and 10 GiB of disk read whole. Reading memory from the host goes at 2.25 GiB a second.
+- **A hundred runs in a row, each listed however it ended:** [results/](results/README.md). All were verified: 8,781 to 8,891 matches in
+  memory before, 0 after, in 2 GiB of memory and 10 GiB of disk read whole, with the bug in every copy. Reading memory from the host goes at 2.35 GiB a second. Ten runs
+  two days before found 13,259 to 14,147 before cleaning. Why it was more then was not looked into.
 - **An app with SQLite:** [verified](results/sqlite.proof), with five deleted customers, who were only in old pages of its log, found and
   replaced as well. The example, a [small help desk](examples/desk/inside/desk.py), and its bug are ours.
 - **With Redis beside Postgres:** [verified too](results/redis.proof), with customers that are only in Redis found and replaced, and
