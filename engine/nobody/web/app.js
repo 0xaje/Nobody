@@ -29,7 +29,7 @@ async function show(again) {
   try { args = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent); } catch { /* an address that nothing wrote */ }
   const name = args.shift() || "", page = PAGES.find(x => x[0] === name), alive = () => mine === turn;
   nav(name);
-  const put = (...what) => alive() && main.replaceChildren(...what.flat(9).filter(x => x || x === 0));
+  const put = (...what) => alive() && main.replaceChildren(...what.flat(9).filter(Boolean));
   document.title = (page ? page[1] : "Not found") + (name ? ", Nobody" : ": production, with nobody in it");
   if (!page) return put(h("h1", null, "There is no such page"), h("p", null, h("a", { href: "#/" }, "Go to the beginning")));
   if (page[3] && !door.me) { sessionStorage.setItem("to", location.hash); location.hash = "#/sign-in"; return; }

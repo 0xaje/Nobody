@@ -10,7 +10,7 @@ export function h(tag, props, ...inside) {
     else if (k === "style") for (const [n, x] of Object.entries(v)) e.style.setProperty(n, x);
     else e.setAttribute(k, v === true ? "" : v);
   }
-  e.append(...inside.flat(9).filter(x => x !== null && x !== undefined && x !== false).map(x => (x instanceof Node ? x : String(x))));
+  e.append(...inside.flat(9).filter(x => x || x === "").map(x => (x instanceof Node ? x : String(x))));
   return e;
 }
 

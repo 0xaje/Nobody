@@ -8,6 +8,7 @@ one of their own, with a role (people.py). What is asked for beside reading goes
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import hmac
 import json
@@ -26,7 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-from . import captures, challenge, environments, evidence, fixes, hooks, incidents, library, pdf, people, policies, policy, recover, release, report, schedules, sso, workspaces
+from . import captures, challenge, compare, copies, environments, evidence, fixes, hooks, incidents, library, pdf, people, policies, policy, recover, release, report, schedules, sso, workspaces
+from .desk import Desk
 from .errors import Refused
 
 NAME = people.NAME
@@ -368,6 +370,20 @@ class Service:
             raise Problem(404, "there is no such policy")
         return [f"--policy={path}"]
 
+    def look(self, module: object, **given: object) -> dict:
+        """The very command, without a process of its own: only for what reads files here and starts nothing."""
+        said = []
+
+        class Here(Desk):
+            def answer(self, what: dict, words: str) -> None:
+                said.append(what)
+
+        try:
+            module.run(argparse.Namespace(**given), Here(self.home, self.jobs, self.programs, self.key, Path(f"{self.key}.pub"), True, None))
+        except (Refused, Desk.Wrong) as why:
+            raise Problem(409, str(why)) from None
+        return json.loads(json.dumps(said[0]))
+
     def now(self, *what: str, fine: tuple[int, ...] = (0,), given: str = "") -> dict:
         """One command to its end. What a person wrote goes in GIVEN or behind a `--name=`, so that it is never an option."""
         try:
@@ -425,9 +441,9 @@ ROUTES: list[Route] = [
     Route("PUT", "/v1/policies/{name}", "admin", "Write a policy, when it is right. It can name only scripts that are in the folder already", lambda s, m, b, k: (200, s.now("policy", "write", *m, f"--folder={s.policies}", given=b["text"])), {"text": "string"}),
     Route("GET", "/v1/policies/{name}/compare/{name}", "read", "What is new and what is gone in the second", lambda s, m, b, k: (200, s.now("policy", "compare", *(str(s.named().get(n) or "none") for n in m)))),
     Route("POST", "/v1/policies/{name}/detect", "make", "Look through a throwaway copy of its source for personal data, secrets and logs that it does not list", lambda s, m, b, k: (200, s.now("detect", *s.policy_path({"policy": m[0]})))),
-    Route("GET", "/v1/rules", "read", "The organisation's rules for every policy", lambda s, m, b, k: (200, s.now("policy", "rules"))),
+    Route("GET", "/v1/rules", "read", "The organisation's rules for every policy", lambda s, m, b, k: (200, s.look(policies, then="rules"))),
     Route("PUT", "/v1/rules/{name}", "admin", "Set a rule: on, off or a number", lambda s, m, b, k: (200, s.now("policy", "rule", m[0], b["value"])), {"value": "name"}),
-    Route("GET", "/v1/environments", "read", "The machines that Nobody knows of", lambda s, m, b, k: (200, s.now("env", "list"))),
+    Route("GET", "/v1/environments", "read", "The machines that Nobody knows of", lambda s, m, b, k: (200, s.look(environments, then="list", words=[]))),
     Route("POST", "/v1/environments", "make", "Add one. The machine itself is not touched", lambda s, m, b, k: (201, s.now("env", "add", b["name"], *s.more(b, "source", "stage", "project", "owner", "notes"), *s.policy_path(b))), {"name": "name", "source?": "name", "stage?": "name", "project?": "name", "owner?": "name", "policy?": "name", "notes?": "string"}),
     Route("GET", "/v1/environments/{name}", "read", "How it is, how it was, and all that was made from it", lambda s, m, b, k: (200, s.environment(*m))),
     Route("PUT", "/v1/environments/{name}", "make", "Change what is known of it", lambda s, m, b, k: (200, s.now("env", "change", *m, *s.more(b, "source", "stage", "project", "owner", "notes"), *s.policy_path(b))), {"source?": "name", "stage?": "name", "project?": "name", "owner?": "name", "policy?": "name", "notes?": "string"}),
@@ -461,10 +477,10 @@ ROUTES: list[Route] = [
     Route("GET", "/v1/hooks", "audit", "Which programs are told what happens, by the host alone. Only the command adds one", lambda s, m, b, k: (200, {"hooks": [{"name": h.name, "host": h.host, "events": h.events, "sent": hooks.Hooks(s.home, s.jobs).sent(h.name)[-20:]} for h in hooks.Hooks(s.home, s.jobs).all()]})),
     Route("GET", "/v1/audit", "audit", "What was done, by whom, and whether the log is whole", lambda s, m, b, k: (200, s.audit.read())),
     Route("POST", "/v1/jobs/{job}/revoke", "revoke", "Let the copy never be opened again", lambda s, m, b, k: (200, s.revoke(*m))),
-    Route("GET", "/v1/history", "read", "What every job found, oldest first", lambda s, m, b, k: (200, s.now("history"))),
-    Route("GET", "/v1/regressions", "read", "The last job of each source against the verified one before it", lambda s, m, b, k: (200, s.now("regress", fine=(0, 1)))),
+    Route("GET", "/v1/history", "read", "What every job found, oldest first", lambda s, m, b, k: (200, s.look(compare, do="history", source=None))),
+    Route("GET", "/v1/regressions", "read", "The last job of each source against the verified one before it", lambda s, m, b, k: (200, s.look(compare, do="regress", source=None))),
     Route("GET", "/v1/jobs/{job}/compare/{job}", "read", "The second job against the first: what was checked less well, and what is new", lambda s, m, b, k: (200, s.compare(*m))),
-    Route("GET", "/v1/copies", "read", "The library of verified copies, newest first", lambda s, m, b, k: (200, s.now("copy", "list"))),
+    Route("GET", "/v1/copies", "read", "The library of verified copies, newest first", lambda s, m, b, k: (200, s.look(copies, then="list", words=[]))),
     Route("GET", "/v1/copies/{name}", "read", "One copy by its job, name or source, with where it comes from and what came from it", lambda s, m, b, k: (200, s.now("copy", "show", *m))),
     Route("PUT", "/v1/copies/{name}", "make", "Name a copy, or give it tags to find it by", lambda s, m, b, k: (200, s.label(m[0], b)), {"called?": "name", "tags?": "names"}),
     Route("DELETE", "/v1/copies/{name}", "make", "Archive a copy: it is removed, and its signed file stays", lambda s, m, b, k: (200, s.now("copy", "archive", *m))),

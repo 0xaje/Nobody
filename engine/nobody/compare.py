@@ -4,6 +4,7 @@ new in the source that nobody may have looked at yet. All of it is read from the
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 from . import evidence
@@ -90,12 +91,18 @@ def worse(found: list[dict]) -> list[str]:
     return [one["text"] for one in found if one["how"] == WORSE]
 
 
+def called(path: Path) -> str | None:
+    """Older signed files name the machine by its number only; the journal beside it has the name."""
+    beside = path.with_suffix(".json")
+    return json.loads(beside.read_text(encoding="utf-8")).get("source") if beside.exists() else None
+
+
 def history(jobs: Path, source: str | None = None) -> list[dict]:
     """A line for every job that has a signed file, oldest first."""
     out = []
     for path in jobs.glob("job-*.proof"):
         one = signed(path)
-        name = one.get("source_name") or one["source"]["machine"]
+        name = one.get("source_name") or called(path) or one["source"]["machine"]
         if source in (None, name, one["source"]["machine"]):
             memory = one["checks"].get("memory") or {}
             row = {"job": one["job"], "source": name, "machine": one["source"]["machine"], "made_at": one["made_at"], "result": one["result"], "bug": one["policy"].get("bug_check")}

@@ -27,7 +27,7 @@ export async function landing() {
   into.append(inspector(sides));
   return [
     h("div", { class: "hero" },
-      h("h1", null, "The bug came with us. The customers didn’t."),
+      h("h1", null, "The bug came with us.", h("br"), "The customers didn’t."),
       h("p", { class: "lead" }, "Nobody turns a running production machine into a separate working copy. The copy still has the real bug, the open transactions and the programs that were running. The customers listed in your policy are gone from its memory and its disks, and a second program checks that from outside."),
       h("div", { class: "row" }, go("overview", door.me ? "Go to the overview" : "Sign in", "button main"), go("docs", "How it works", "button"))),
     h("h2", null, "A real machine’s memory, before and after"),
