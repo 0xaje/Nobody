@@ -8,8 +8,8 @@ Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS
 2. The web pages used on real virtax: each button, and all of it by keyboard.
 3. The team's own steps are in `docs/SUBMIT.md`.
 
-Run with today's programs: a hundred runs in a row, `product.py`, `group.py`, `service.py`, `options.py`. With those of 31 December or 1 January:
-`killed.py`, `planted.py`, `proof.py`, `source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, `hooks.py`.
+Run with today's programs: a hundred runs in a row, `product.py`, `group.py`, `service.py`, `options.py`, `sdk.py`,
+`api.py`, `planted.py`, `approval.py`, `daily.py`, `hooks.py`. With those of 31 December or 1 January: `killed.py`, `proof.py`, `source_gone.py`, `fix.py`, `guard.py`.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 

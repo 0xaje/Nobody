@@ -7,7 +7,7 @@ Last updated 2 January 2027. The first table has every group of [the plan](SPEC.
 
 ## The plan's groups
 
-"Live" means on real virtax, on a Boxd machine, with the test named. `product.py`, `service.py`, `group.py` and `options.py` are in `tests/live` and ran on 2 January.
+"Live" means on real virtax, on a Boxd machine, with the test named. `product.py`, `service.py`, `group.py`, `options.py` and `sdk.py` are in `tests/live` and ran on 2 January, as did `api.py`, `planted.py`, `approval.py`, `daily.py` and `hooks.py`.
 
 | Group | Status | What is true today, and what is missing |
 | --- | --- | --- |
@@ -25,16 +25,16 @@ Last updated 2 January 2027. The first table has every group of [the plan](SPEC.
 | F12 App continuity | working | Same processes, health, answers, a policy's own checks (`options.py`) |
 | F13 Bug preservation | working | In all 100 runs, and in three fixes tried side by side (`product.py`). One real bug, one made on purpose |
 | F14 State comparison | working | Rows, queues, files, programs, ports; what was lost can refuse a copy (`options.py`) |
-| F15 Privacy regression | experimental | Each job against the last verified one, and it can refuse (`options.py`). A refusal for that reason: unit tests only |
+| F15 Privacy regression | working | Each job against the last verified one, and it can refuse: a policy that leaves out a column is refused, by name (`sdk.py`) |
 | F16 Connected machines | experimental | Two, with one list, queues counted, opened on one sealed network, where they work together (`group.py`). Redis's queues only; connections open between them are not kept |
 | F17 Library | working | Names, tags, lineage, archive (`product.py`, `service.py`) |
 | F18 Workspaces | working | Shell, save and go back, clone, sleep, other size, limits by person (`product.py`, `service.py`). In the browser a shell takes a line at a time; SSH over `vx` |
 | F19 Incidents | working | From the capture to the accepted fix, and exported (`product.py`) |
 | F20 AI agents' workspaces | working | No way online, own role, a person accepts (`product.py`, `service.py`). Tried with scripts in an agent's place, not with a coding agent |
 | F21 Command line | working | All of the plan's areas, `--json`, documented ends |
-| F22 API and SDKs | working | About 90 routes with OpenAPI (`api.py`, `service.py`), webhooks (`hooks.py`). SDKs: tested against the service, not yet on a real job |
+| F22 API and SDKs | working | About 90 routes with OpenAPI (`api.py`, `service.py`), webhooks (`hooks.py`). The three SDKs on a real job (`sdk.py`) |
 | F23 CI | working | GitHub Actions on GitHub's own machine. Environments for pull requests, the wait for approval and GitLab: written and unit tested, not run there |
-| F24 Schedules | working | A schedule runs by itself, a job waits for another (`service.py`). Retries, pause and renewal: unit tests |
+| F24 Schedules | working | A schedule runs by itself, a job waits for another (`service.py`); a paused one does nothing, a failed one is tried again (`sdk.py`). Renewal: unit tests |
 | F25 Teams | experimental | Seven roles, projects, invitations, tokens that end (`service.py`). Single sign-on: tried with a provider of our own in tests, not with a real one |
 | F26 Audit | working | A chained log, reports, retention, backup. No certification is claimed |
 | F27 Resources | working | Limits, use, priorities; a job asks for room first (bug 013) |

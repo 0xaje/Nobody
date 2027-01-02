@@ -97,6 +97,7 @@ def main(client: virtax.Client, desk: Path, rust: str) -> bool:
     command = home / "nobody"
     command.write_text(f'#!/bin/sh\nexec {sys.executable} -m nobody --jobs {home}/jobs "$@"\n', encoding="utf-8")
     command.chmod(0o755)
+    Path(rust).chmod(0o755)
     done = subprocess.run([rust, home / "policies/lesser.yaml"], capture_output=True, text=True, timeout=400, env=os.environ | {"NOBODY": str(command)})
     expect("Rust: a job that leaves a column out is refused, as the last one was checked better", done.returncode == 1 and "no longer in the policy: customers.phone" in done.stdout, done)
 
