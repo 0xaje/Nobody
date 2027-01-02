@@ -7,7 +7,12 @@ and forms below. It is not a promise that no personal data is left.
 
 - Only the values of the fields and credentials that the policy lists. `detect` suggests more columns, and it can miss some.
 - As UTF-8, UTF-16, base64 in all three alignments, hexadecimal, URL-encoded and JSON-escaped text; emails in any letter case.
-- Not inside compressed or encrypted data. Postgres values that are compressed or stored apart from their rows are refused.
+- Compressed files (gzip, bzip2, xz, zip, and zstd where the machine has its tool) are opened in the source's fork. One that holds a
+  listed value has to be dropped by the policy, or the job is refused. Nothing compressed is opened in memory, and nothing encrypted.
+- With `invent: {repeat: true}`, a customer becomes the same invented person in every copy. Whoever has the key for that can test whether
+  a person they guess is among the customers. Keep it as you keep the signing key.
+- Invented phone numbers look real, so one may happen to be somebody's. A copy cannot reach the outside, so nobody is called.
+- Postgres values that are compressed or stored apart from their rows are refused.
 - Values so short that they turn up by chance are counted in `values_too_short` and not looked for.
 - Part of a value whose other part is nowhere is not reported.
 
@@ -31,8 +36,13 @@ and forms below. It is not a promise that no personal data is left.
   of deleted people are looked for in the server's own memory and files. Their names are only cleared away with old pages, and
   nothing checks that none is left in the server's freed memory.
 - In Redis, emails and phones that no listed field has are found by their form. Names of people that only Redis has are not found.
-- Connected machines: two were tried, on one worker. Connections open between them are not kept.
-- People have roles in the API only: whoever can run the command on the computer can do everything. The API is for one computer. Whoever may put files in its policies folder can run scripts in
+- Connected machines: two were tried, on one worker. Connections open between them are not kept. A database replica and its primary are
+  not supported: a replica that streams would be cut off.
+- Queues: what waits in Redis's lists and streams is counted before and after. RabbitMQ, Kafka and other brokers have no adapter. Their
+  memory and files are cleaned and checked like those of any program, but nobody tried whether they then still work.
+- Stand-ins for outside services take plain mail and plain HTTP. An app that insists on TLS, or calls an address by number, is only
+  seen to try in vain.
+- People have roles in the API only: whoever can run the command on the computer can do everything. The API listens on one computer, and needs something in front of it for https. Whoever may put files in its policies folder can run scripts in
   copies.
 - virtax 0.1.29 with the patch in `patches/virtax`, on one worker, on x86-64. With normal virtax a separate copy is refused.
 - Values are replaced by others of the same length. A copy that keeps checksums over them would be refused or break, and

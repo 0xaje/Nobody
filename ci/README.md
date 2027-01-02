@@ -22,6 +22,13 @@ jobs:
 or its log. The step's output `result` is `passed`, `failed` or `untested`. [public-run.yml](../.github/workflows/public-run.yml)
 uses this action on GitHub's own machine, with an example in place of production.
 
+**An environment for each pull request:** [pull-request.yml](pull-request.yml). With `environment: pr-12`, the machine stays after the test, so that
+people can work in it (`nobody workspace shell pr-12`). The next push tests in the same one, and it is removed when the pull request closes, or
+after 24 hours.
+
+**Approval:** where the policy has `require: {approval: true}`, a new copy opens only after somebody other than who made it ran `nobody approve JOB`,
+or used the button. `wait: "30"` holds the check open for 30 minutes. Without an approval by then nothing is tested, and that is no pass.
+
 GitLab: [gitlab.yml](gitlab.yml). Anything else: run `ci/run.py` and look at its exit code. 0: the test passed. 1: it failed.
 3: there was no copy that may be used, so nothing was tested. That is not a pass.
 

@@ -1,0 +1,5 @@
+# https in front of the service, with a certificate that Caddy gets by itself.
+nobody.example.com {
+	reverse_proxy 127.0.0.1:8765
+	header Strict-Transport-Security "max-age=31536000"
+}

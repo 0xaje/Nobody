@@ -39,7 +39,7 @@ programs() {
     rustup target add x86_64-unknown-linux-musl
     (cd "$here" && NOBODY_NEEDS_REDIS=1 CARGO_TARGET_DIR=$here/target bash lab/build.sh)
     mkdir -p "$bin"
-    install -m 755 "$here"/target/x86_64-unknown-linux-musl/release/nobody-{check,clean,proof,sever} "$bin/"
+    install -m 755 "$here"/target/x86_64-unknown-linux-musl/release/nobody-{check,clean,proof,sever,standin} "$bin/"
 }
 
 patched() {

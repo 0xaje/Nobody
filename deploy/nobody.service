@@ -1,0 +1,24 @@
+# The API and the web pages, as root: reading a machine's memory through virtax needs it. Change the paths to yours.
+[Unit]
+Description=Nobody
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# VIRTAX_API and VIRTAX_TOKEN. Readable by root only.
+EnvironmentFile=/etc/nobody/virtax.env
+Environment=NOBODY_HOME=/var/lib/nobody NOBODY_PROGRAMS=/usr/local/bin PYTHONUNBUFFERED=1
+ExecStart=/opt/nobody/venv/bin/nobody serve --policies /etc/nobody/policies --url https://nobody.example.com
+ExecStartPre=/opt/nobody/venv/bin/nobody recover
+Restart=on-failure
+# A job that is running is stopped and cleared up after.
+TimeoutStopSec=120
+StateDirectory=nobody
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
