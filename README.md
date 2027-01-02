@@ -83,7 +83,9 @@ It ends with VERIFIED, REFUSED or INCONCLUSIVE, and a signed file. Only VERIFIED
   all 207 keys looked up again.
 - **Listmonk's own public fix, tried in the copy** ([test](tests/live/fix.py)): the bug is there; after a restart it is gone, so it is
   live state; the same broken file brings it back; with the fix, it does not. All without a customer.
-- **Two connected machines** copied together (`nobody together`): both verified ([1](results/together-shop-prod.proof),
+- **After the copy** ([test](tests/live/product.py)): a workspace with a shell for each developer and one for an AI agent that cannot go online, three fixes
+  tried side by side, a second person who accepts one, and the incident exported. The same [over HTTP](tests/live/service.py), by people with different rights.
+- **Two connected machines** copied together (`nobody together`, [test](tests/live/group.py)): both verified ([1](results/together-shop-prod.proof),
   [2](results/together-shop-two.proof)). Each customer is the same invented person on both, and the copies find each other again.
 - **An app with MySQL 8.0:** [verified](results/mysql.proof). The same help desk: 15,948 matches in memory before, 0 after, and 0 on
   disk. Every page's checksum and every index of its tables is right afterwards, and the bug is still there.
@@ -103,7 +105,7 @@ Each has its test in [`tests/live`](tests/live).
 
 One real example app, with Postgres and with or without Redis, one small one of our own with SQLite or MySQL, one virtax worker, x86-64. Only listed values are looked for, in the forms named in
 [LIMITS.md](LIMITS.md), and not inside compressed or encrypted data. The signature shows that the result was not changed, not
-that the check was right. Much of [the plan](SPEC.md) is not built yet: incidents, workspaces for developers and AI agents, organisations, most pages of the web application and more. [STATUS.md](STATUS.md) has the true state of every part.
+that the check was right. Every part of [the plan](SPEC.md) that is code has been begun, and not every one is finished: [STATUS.md](STATUS.md) says for each what was tried on real virtax, what only in unit tests, and what is missing.
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT-MODEL.md](THREAT-MODEL.md), [SECURITY.md](SECURITY.md),
 [RECOVERY.md](RECOVERY.md).

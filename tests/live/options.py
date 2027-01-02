@@ -95,6 +95,8 @@ def main(client: virtax.Client, source: str) -> bool:
         expect("the old log is gone, and still in the source", one[4] == "0" and was[4] == "1", (one[4], was[4]))
         expect("the source is as it was", real.must("looking", ["bash", "-s"], LOOK.encode()).decode().split() == was)
     finally:
+        # Else every other job for this machine is refused, as it should be.
+        real.run(["rm", "-f", "/var/log/desk/old.log.gz"])
         nobody("recover")
         expect("nothing is left", there() == before, there() - before)
     return all(passed)

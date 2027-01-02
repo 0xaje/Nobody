@@ -1,15 +1,15 @@
-# Handoff, 1 January 2027
+# Handoff, 2 January 2027
 
 Read `AGENTS.md` (rules), `SPEC.md` (all features, none may be dropped), `STATUS.md` (the truth), `DECISIONS.md`, then this.
 
 ## Next steps, in order
 
-1. More proof: many more runs in a row than ten, then a second real app. Ask the user first.
-2. The rest of `SPEC.md` that `STATUS.md` does not call working.
+1. What `STATUS.md` calls experimental, and each "missing" in its first table. None may be dropped.
+2. The web pages used on real virtax: each button, and all of it by keyboard.
 3. The team's own steps are in `docs/SUBMIT.md`.
 
-Done with the final programs: ten runs in a row, `killed.py`, the help desk with SQLite and with MySQL, `planted.py`, `proof.py`, the shop with Redis,
-`source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, `hooks.py`, two connected machines, and the public run on GitHub, since 1 January with `action.yml` too.
+Run with today's programs: a hundred runs in a row, `product.py`, `group.py`, `service.py`, `options.py`. With those of 31 December or 1 January:
+`killed.py`, `planted.py`, `proof.py`, `source_gone.py`, `api.py`, `fix.py`, `guard.py`, `daily.py`, `approval.py`, `hooks.py`.
 
 A known limit: a part of a value whose other part is nowhere is not reported by the checker.
 
@@ -34,13 +34,13 @@ breaks a run: keep it plugged in, with standby off. Never touch the machine `sho
 
 Run on the lab, from `~/nobody/engine`, with `. ~/virtax.env`, `NOBODY_PROGRAMS=$HOME/bin` and `PYTHONPATH=.`. Each says PASSED
 or FAILED: `proof.py` (40 s), `planted.py`, `source_gone.py` (it deletes `shop-prod`: run `examples/shop/up.sh` after it),
-`unreadable.sh`, `killed.py` (a quarter of an hour; name stages to run only those). Never copy new code there while one runs.
+`unreadable.sh`, `killed.py` (a quarter of an hour; name stages to run only those), `product.py` (4 min), `group.py` (5 min), `service.py` (3 min), `options.py` (4 min). Never copy new code there while one runs.
 
 ## Boxd
 
 `lab/boxd.sh` makes and uses a machine there; its steps were first done by hand on 31 December, and the script as a whole has
 been run from nothing (about 100 s). The organisers confirmed 0.1.27 on Boxd's kernel 6.18.0-boxd7; it needs `linux-headers-$(uname -r)`, which
-`lab/install-virtax.sh` adds. A whole job takes about 2 minutes there. The machine has 8 processors and 32 GiB since 31 December. Wake it with `lab/boxd.sh wake`, which also sets its clock. Hibernate the machine when idle: `lab/boxd.sh sleep`.
+`lab/install-virtax.sh` adds. A whole job takes about 2 minutes there. The machine has 8 processors and 32 GiB since 31 December. virtax's storage there is a file of 56 GiB, of which it keeps a quarter for what is new; a copy takes 3 GiB while it is made. `shop-cache` is a second shop, with Redis, that `shop-prod` is connected to. Wake it with `lab/boxd.sh wake`, which also sets its clock. Hibernate the machine when idle: `lab/boxd.sh sleep`.
 
 ## Keeping secrets out
 
