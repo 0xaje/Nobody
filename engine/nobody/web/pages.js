@@ -1,5 +1,5 @@
 // The pages. Each is given what follows its name in the address, and answers what to show. Everything on them comes from the API.
-import { act, ask, at, bar, door, empty, facts, form, get, go, h, left, live as there, long, may, maybe, mono, num, ownChecks, save, say, send, state, stateOf, sums, table, top, waits, when } from "./kit.js";
+import { act, ask, at, bar, door, empty, facts, form, get, go, h, left, live as there, long, may, maybe, mono, num, ownChecks, save, say, send, state, stateOf, sums, table, top, usable, waits, when } from "./kit.js";
 import { coarse, fine, holders, inspector, key, still } from "./map.js";
 
 const job = j => go(at("live", j), mono(j));
@@ -52,7 +52,7 @@ export async function overview() {
   return [
     top("Overview", "What is ready, what is running and what needs somebody.", may("make") && go("create", "Make a copy", "button main")),
     !mine.length && empty("Nothing was made here yet.", go("welcome", "Set it up, step by step", "button main")),
-    mine.length && sums([[num(copies.copies.length), "copies that can be used now"], [`${num(good.length)} of ${num(rows.length)}`, "finished jobs were verified"], [num(good.reduce((n, r) => n + (r.before || 0), 0)), "customer values found before cleaning, in all verified jobs"], [num(good.reduce((n, r) => n + (r.after || 0), 0)), "found in the finished copies", "good"]]),
+    mine.length && sums([[num(copies.copies.filter(usable).length), "copies that can be used now"], [`${num(good.length)} of ${num(rows.length)}`, "finished jobs were verified"], [num(good.reduce((n, r) => n + (r.before || 0), 0)), "customer values found before cleaning, in all verified jobs"], [num(good.reduce((n, r) => n + (r.after || 0), 0)), "found in the finished copies", "good"]]),
     now.length && [h("h2", null, "Running"), jobTable(now)],
     need.length && [h("h2", null, "Waiting for approval"), jobTable(need)],
     bad.length && [h("h2", null, "Not released"), jobTable(bad)],
@@ -291,21 +291,21 @@ export async function evidence() {
 
 export async function library(_, live) {
   const { copies } = await get("/copies"), box = h("div");
-  const show = q => box.replaceChildren(table([["Copy", c => h("div", null, go(at("library", c.job), c.name || c.source), h("br"), mono(c.job))], ["Of", c => c.source], ["Made", c => when(c.made_at)], ["Time", c => left(c.expires_at)], ["Tags", c => list(c.tags || [])], ["", c => may("work") && go(at("workspaces", "new", c.job), "Work in it", "button")]], copies.filter(c => JSON.stringify(c).toLowerCase().includes(q.toLowerCase())), copies.length ? "No copy matches." : "There is no copy that can be used now."));
+  const show = q => box.replaceChildren(table([["Copy", c => h("div", null, go(at("library", c.job), c.name || c.source), h("br"), mono(c.job))], ["Of", c => c.source], ["Made", c => when(c.made_at)], ["Time", c => (c.revoked ? state("Revoked", "bad") : left(c.expires_at))], ["Tags", c => list(c.tags || [])], ["", c => usable(c) && may("work") && go(at("workspaces", "new", c.job), "Work in it", "button")]], copies.filter(c => JSON.stringify(c).toLowerCase().includes(q.toLowerCase())), copies.length ? "No copy matches." : "There is no copy that can be used now."));
   show("");
-  return [top("Environment library", "Verified copies that can be opened now.", may("make") && go("create", "Make a copy", "button main")), h("p", null, h("label", null, "Find", h("input", { type: "search", oninput: e => show(e.target.value), style: { "max-width": "340px" } }))), box];
+  return [top("Environment library", "Every verified copy that is still there. One that is over or revoked cannot be opened.", may("make") && go("create", "Make a copy", "button main")), h("p", null, h("label", null, "Find", h("input", { type: "search", oninput: e => show(e.target.value), style: { "max-width": "340px" } }))), box];
 }
 export async function copy([name], live) {
   const c = await get(`/copies/${at(name)}`);
   return [
-    top(c.name || c.source, mono(c.job), may("work") && go(at("workspaces", "new", c.job), "Work in it", "button main"), go(at("verify", c.job), "Evidence", "button"), may("make") && act("Archive", async () => { await send("DELETE", `/copies/${at(c.job)}`); location.hash = "#/library"; }, { risk: true, sure: "Remove this copy? Its signed file stays." })),
-    facts([["Made from", c.source], ["Kept moment it was made from", c.capture], ["Made", when(c.made_at)], ["Time", left(c.expires_at)], ["Tags", list(c.tags || [])], ["Workspaces from it", c.workspaces?.length ? c.workspaces.map(w => [go(at("workspaces", w), w), " "]) : "none"], ["Fixes tried against it", list(c.fixes)]]),
+    top(c.name || c.source, mono(c.job), usable(c) && may("work") && go(at("workspaces", "new", c.job), "Work in it", "button main"), go(at("verify", c.job), "Evidence", "button"), may("make") && act("Archive", async () => { await send("DELETE", `/copies/${at(c.job)}`); location.hash = "#/library"; }, { risk: true, sure: "Remove this copy? Its signed file stays." })),
+    facts([["Made from", c.source], ["Kept moment it was made from", c.capture], ["Made", when(c.made_at)], ["Time", c.revoked ? state("Revoked", "bad") : left(c.expires_at)], ["Tags", list(c.tags || [])], ["Workspaces from it", c.workspaces?.length ? c.workspaces.map(w => [go(at("workspaces", w), w), " "]) : "none"], ["Fixes tried against it", list(c.fixes)]]),
     may("make") && [h("h2", null, "Name and tags"), form([{ name: "called", label: "Name", kind: "name", value: c.name }, { name: "tags", label: "Tags", kind: "names", value: (c.tags || []).join(" "), help: "With spaces between" }], "Save", async t => { await send("PUT", `/copies/${at(c.job)}`, t); say("Saved."); live.again(); })],
   ];
 }
 export async function workspaces(args, live) {
   if (args[0] && args[0] !== "new") return workspace(args, live);
-  const [{ workspaces: every }, lib] = await Promise.all([get("/workspaces"), maybe("/copies")]), copies = lib?.copies || [];
+  const [{ workspaces: every }, lib] = await Promise.all([get("/workspaces"), maybe("/copies")]), copies = (lib?.copies || []).filter(usable);
   return [
     top("Developer workspaces", "A sealed machine of your own from a verified copy, which is read again first. It has the bug, and no way out."),
     table([["Name", w => go(at("workspaces", w.name), w.name)], ["Copy", w => mono(w.copy)], ["Whose", w => w.owner], ["State", w => (w.over ? state("Over", "bad") : w.asleep ? state("Asleep") : state("Awake", "good"))], ["Memory", w => `${num(w.memory)} MiB`, "n"], ["Time", w => left(w.until)]], every, "You have no workspace."),

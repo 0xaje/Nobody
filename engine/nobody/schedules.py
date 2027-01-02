@@ -91,7 +91,7 @@ def lines(one: dict, home: Path, jobs: Path) -> list[list[str]]:
     if what == "renew":
         from . import library
 
-        newest: dict[tuple, library.Copy] = {(c.source, c.bug): c for c in library.copies(jobs)}
+        newest: dict[tuple, library.Copy] = {(c.source, c.bug): c for c in library.copies(jobs) if not c.revoked}
         out = []
         for copy in newest.values():
             told = json.loads((jobs / f"{copy.job}.json").read_text(encoding="utf-8"))

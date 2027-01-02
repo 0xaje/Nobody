@@ -85,7 +85,7 @@ def copy_file(desk: Desk, wanted: str) -> Path:
     if (file := desk.jobs / f"{wanted}.proof").exists():
         return file
     for one in reversed(library.copies(desk.jobs)):
-        if wanted in (one.source, one.name):
+        if wanted in (one.source, one.name) and not one.revoked:
             return desk.jobs / f"{one.job}.proof"
     raise desk.Wrong(f"there is no verified copy called {wanted}")
 

@@ -25,11 +25,13 @@ class Copy:
     expires_at: int
     name: str | None = None
     """Given by a person. Several versions of a copy can have the same one, and it then means the newest."""
+    revoked: bool = False
+    """It is still there until its time is over, and nothing opens it."""
 
 
 def copies(folder: Path) -> list[Copy]:
     """Those that were released and not removed since, oldest first."""
-    out = []
+    out, gone = [], set((folder / "revoked").read_text(encoding="utf-8").split()) if (folder / "revoked").exists() else set()
     for path in folder.glob("job-*.json"):
         told = json.loads(path.read_text(encoding="utf-8"))
         if not told.get("released") or told.get("removed"):
@@ -38,7 +40,7 @@ def copies(folder: Path) -> list[Copy]:
             continue
         proof = signed(path.with_suffix(".proof"))
         bug = proof["policy"].get("bug_check", "")
-        out.append(Copy(told["job"], told["source"], bug, proof["artifact"]["point"], proof["made_at"], proof["expires_at"], told.get("name")))
+        out.append(Copy(told["job"], told["source"], bug, proof["artifact"]["point"], proof["made_at"], proof["expires_at"], told.get("name"), told["job"] in gone))
     return sorted(out, key=lambda c: (c.made_at, c.job))
 
 

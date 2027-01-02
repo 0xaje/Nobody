@@ -257,7 +257,7 @@ def main() -> int:
 
     if given.do == "copies":
         there = library.copies(given.jobs)
-        words = [f"{c.job}  {c.source}  {c.point}  until {report.when(c.expires_at)}" for c in there]
+        words = [f"{c.job}  {c.source}  {c.point}  until {report.when(c.expires_at)}{'  REVOKED' if c.revoked else ''}" for c in there]
         answer({"copies": [vars(c) for c in there]}, "\n".join(words) or "no copies")
         return 0
 

@@ -42,8 +42,9 @@ def write(desk: Desk, job: str, **more: object) -> dict:
 
 
 def one_of(desk: Desk, wanted: str) -> dict:
+    # A name means the newest that can be used. One that was revoked is still found by its job.
     for one in every(desk):
-        if wanted in (one["job"], one["name"], one["source"]):
+        if wanted == one["job"] or wanted in (one["name"], one["source"]) and not one["revoked"]:
             return one
     raise Refused(f"there is no verified copy called {wanted}")
 
@@ -65,7 +66,7 @@ def run(given: argparse.Namespace, desk: Desk) -> int:
     what = given.then
     if what == "list":
         there = found(every(desk), given.words)
-        desk.answer({"copies": there}, "\n".join(f"{c['job']}  {c['name'] or '-':20} {c['source']:16} v{c['version']}  until {report.when(c['expires_at'])}{'  OVER' if c['over'] else ''}" for c in there) or "no copies")
+        desk.answer({"copies": there}, "\n".join(f"{c['job']}  {c['name'] or '-':20} {c['source']:16} v{c['version']}  until {report.when(c['expires_at'])}{'  REVOKED' if c['revoked'] else '  OVER' if c['over'] else ''}" for c in there) or "no copies")
         return 0
     one = one_of(desk, given.copy)
     if what == "show":

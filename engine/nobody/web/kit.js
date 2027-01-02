@@ -57,6 +57,9 @@ export async function save(method, path, name, body) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+/** Whether a copy of the library can still be opened. */
+export const usable = c => !c.revoked && !c.over;
+
 /** The policy's own scripts, from a signed file's {source: {name: {passed}}, copy: {...}}. One that is missing on a side did not pass there. */
 export function ownChecks(told) {
   const source = told?.source || {}, copy = told?.copy || {};
